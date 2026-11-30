@@ -9,7 +9,8 @@ Usage
     python main.py --excel-model                    # (re)build the recalculating Excel model
 
 Outputs (in --output, default 'output/')
-    <PID name> PID Analysis.xlsx   multi-sheet Excel report
+    <m.d.yyyy> - PID Analysis - <PID> - <N> Lots - Tierra Financial Advisors.xlsx         Excel report
+    <m.d.yyyy> - PID Analysis - <PID> - <N> Lots - Tierra Financial Advisors - Memo.html  PID memo
     *.csv                          the main tables
 """
 
@@ -29,6 +30,7 @@ from pid_model.config import ModelConfig, sample_config   # noqa: E402
 from pid_model.development import DevelopmentProjection   # noqa: E402
 from pid_model.inputs import build_inputs_template, load_inputs  # noqa: E402
 from pid_model.report import build_excel_report           # noqa: E402
+from pid_model.memo import build_memo_html, deliverable_basename, deliverable_path  # noqa: E402
 from pid_model.excel_model import build_excel_model       # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -87,8 +89,9 @@ def run_model(cfg: ModelConfig, output_dir: str = "output", export_csv: bool = T
           f"{'OK' if total_rate <= cfg.max_total_tax_rate + 1e-6 else 'EXCEEDS CAP'}")
 
     os.makedirs(output_dir, exist_ok=True)
-    safe = re.sub(r"[^\w\s\-&().]", "", cfg.pid_name).strip()
-    xlsx = build_excel_report(cfg, dev, bm, os.path.join(output_dir, f"{safe} - PID Analysis.xlsx"))
+    base = deliverable_basename(cfg, lots=cfg.total_lots)
+    xlsx = build_excel_report(cfg, dev, bm, deliverable_path(output_dir, base, "", ".xlsx"))
+    memo = build_memo_html(cfg, dev, bm, deliverable_path(output_dir, base, " - Memo", ".html"))
     if export_csv:
         bm.annual_table().to_csv(os.path.join(output_dir, "bond_sizing_analysis.csv"), index=False)
         dev.annual_table().to_csv(os.path.join(output_dir, "project_and_pid_rev_analysis.csv"), index=False)
@@ -97,8 +100,9 @@ def run_model(cfg: ModelConfig, output_dir: str = "output", export_csv: bool = T
                 fn = re.sub(r"\W+", "_", f"installments_{s.series_label}_{prod}").strip("_").lower()
                 la.to_dataframe().to_csv(os.path.join(output_dir, fn + ".csv"), index=False)
     print(f"\n  Excel report: {xlsx}")
+    print(f"  PID memo:     {memo}  (opens in Word; save as .docx)")
     print("=" * 72)
-    return {"config": cfg, "development": dev, "bonds": bm, "excel": xlsx}
+    return {"config": cfg, "development": dev, "bonds": bm, "excel": xlsx, "memo": memo}
 
 
 def main():

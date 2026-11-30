@@ -1,10 +1,10 @@
 # Texas Public Improvement District (PID) Model
 
 Python model for sizing Chapter 372 special assessment revenue bonds and the
-assessments behind them, with an Excel input workbook and a multi-sheet Excel report.
-Built to the same methodology as Tierra's existing PID analyses (Pretium Farm,
-Springhill South) and the same file conventions as the UT PID and Texas
-Reimbursement models.
+assessments behind them, with an Excel inputs template, a multi-sheet Excel report and a
+PID memo. Built to the same methodology as Tierra's existing PID analyses (Pretium Farm,
+Springhill South) and the same inputs-template, memo and file-naming conventions as the
+Utah PID, Colorado metro district and Arizona CFD models.
 
 ## How it fits together
 
@@ -12,8 +12,9 @@ Reimbursement models.
 - **Inputs workbook (`inputs/Texas PID Inputs.xlsx`)** — the only thing you edit for a project.
   Copy it, rename it per project, and point the notebook (or `main.py`) at it.
 - **Jupyter notebook (`texas_pid_model_notebook.ipynb`)** — the working interface: set
-  `INPUTS_PATH`, Run All, review the error-check banners and tables, and the last cell writes the Excel.
-- **Excel report** — output of the Python model; regenerate it whenever inputs change.
+  `INPUTS_PATH`, Run All, review the error-check banners and tables, and the last cell writes the
+  Excel report and the PID memo.
+- **Excel report and PID memo** — outputs of the Python model; regenerate them whenever inputs change.
 - **Recalculating Excel model (`excel_model/Texas PID Model.xlsx`)** — a standalone version of the
   whole model in live Excel formulas. Edit the yellow cells and every tab updates; no Python needed.
   It uses the same input tabs and range names, so the Python model can read it too, and it
@@ -31,14 +32,20 @@ python main.py --template         # rewrite the sample inputs workbook
 python main.py --sample           # run the built-in sample without a workbook
 ```
 
-## Inputs workbook (`inputs/Texas PID Inputs.xlsx`)
+## Inputs template (`inputs/Texas PID Inputs.xlsx`)
+
+Same house layout as the Utah, Colorado and Arizona inputs templates (navy title, Title / Value /
+Range Name / Notes columns, mid-blue section bands, yellow input cells).
 
 | Sheet | What goes there |
 |---|---|
-| **Inputs** | Title / Value / Range Name / Notes — edit the yellow Value cells. Equivalent tax rate, fees, coupon, CAPI, maturity, reserve method, VTL minimum, sizing switches. |
-| **Developer Information** | Product grid (name, ASP, as-developed lot value, absorption) and one row per improvement area / bond series (lot delivery, bond delivery, improvement costs, CAPI override, lots by product). |
+| **Inputs** | Basic inputs incl. the memo addressee (developer, address, city/state/zip, salutation, date the developer's information was received); equivalent tax rate; fees; structuring (coupon, additional interest, CAPI, maturity, reserve method, VTL minimum, sizing switches); stress testing (home sales pace %); development & valuation; homeowner comparison. |
+| **Development Inputs** | PRODUCT SETUP grid (one column per lot type: name, base ASP, as-developed lot value, pacing per month; total units calculated) and IMPROVEMENT AREAS / BOND SERIES (one row per series: lot delivery, bond delivery, improvement costs, CAPI override, lots by lot type). |
 | **Overlapping Taxes** | Taxing entities and rates; shows room under the city's total-rate cap. |
+| **Texas PID Reference** | Annual installment calendar, key PID Act provisions and typical city PID policy items (reference only). |
 | **Deal Comparables** | Recent Texas PID financings for reference (not read by the model). |
+
+Inputs files built before the rename (with a "Developer Information" tab) still load.
 
 ## Methodology
 
@@ -72,7 +79,7 @@ Validation:
 
 | Tab | Purpose |
 |---|---|
-| Inputs, Developer Information, Overlapping Taxes | the only cells to edit (yellow) — up to 8 lot types, 10 series |
+| Inputs, Development Inputs, Overlapping Taxes | the only cells to edit (yellow) — up to 8 lot types, 10 series |
 | Summary | memo table, results by series, model checks (OK / CHECK), key assumptions |
 | Sources and Uses · Bond Sizing Analysis · Assessment Roll | output tables across all series |
 | Annual Installments | per-lot schedule — pick a series (1–10) and lot type (1–8) |
@@ -83,14 +90,27 @@ Validation:
 Reconciliation: run on the same workbook, Python and Excel agree to the cent on par, every
 sources-and-uses line, per-lot assessments and installments, value at delivery, and every
 bond-year debt service — tested on the sample and on a three-series stress case (three lot types,
-fractional pace, 3% inflation, overlapping-cap rate, per-series admin, lesser-of-3 reserve,
-VTL cap binding, CAPI override, October delivery).
+fractional pace, 80% pace stress, 3% inflation, overlapping-cap rate, per-series admin,
+lesser-of-3 reserve, VTL cap binding, CAPI override, October delivery).
 
-## Output (`output/<PID name> - PID Analysis.xlsx`)
+## Outputs (`output/`)
 
-Summary · Sources and Uses · Bond Sizing Analysis · Debt Service · Assessment Roll ·
-Annual Installments · Project and PID Rev Analysis · Tax Rate and VTL Tests ·
-Homeowner Cost Comparison (plus CSVs).
+Named like the other state models: `<m.d.yyyy> - PID Analysis - <District> - <N> Lots - Tierra
+Financial Advisors` (date = Date of the Analysis input).
+
+- **Excel report** (`… .xlsx`): Summary · Sources and Uses · Bond Sizing Analysis · Debt Service ·
+  Assessment Roll · Annual Installments · Project and PID Rev Analysis · Tax Rate and VTL Tests ·
+  Homeowner Cost Comparison (plus CSVs).
+- **PID memo** (`… - Memo.html`): Word-ready memo in the Utah / Colorado / Arizona format — Tierra
+  logo header, title block, addressee, right-floated absorption table (homes and lots by year),
+  Texas PID assumption bullets, the Texas memo results table (effective tax rate, average gross
+  annual assessment, average assessment per lot, estimated net proceeds), bond program and
+  value-to-lien by series, uses of funds by series, assessments by lot type, homeowner cost, and
+  signature. Open it in Word and save as .docx.
+
+Memo cross-check: the July 28, 2026 memo's assumptions (103 lots, $500,000 ASP, $0.9117, 6.50% +
+0.50%, $75 admin) give $4,558 gross annual assessment and $55,417 per lot vs. $4,559 and $55,424 in
+that memo.
 
 ## Package layout
 
@@ -102,6 +122,8 @@ pid_model/development.py absorption and taxable value
 pid_model/assessment.py per-lot assessment and installment schedules
 pid_model/bonds.py      series sizing, debt service, sources & uses, coverage
 pid_model/report.py     Excel report
+pid_model/memo.py       PID memo (Word-ready HTML) and deliverable file names
+pid_model/excel_model.py recalculating Excel model
 research/               Texas PID research notes and recent deal comparables
 ```
 

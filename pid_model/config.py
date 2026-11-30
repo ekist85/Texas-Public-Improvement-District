@@ -63,6 +63,10 @@ class ModelConfig:
     city: str = "City of Sample"                                 # CITY
     county: str = "Collin"                                       # TITLE3
     developer: str = "Developer"                                 # DEVELOPER_NAME
+    developer_address: str = ""                                  # DEVELOPER_ADDRESS (memo)
+    developer_city_state_zip: str = ""                           # DEVELOPER_CITY_STATE_ZIP (memo)
+    developer_contact: str = ""                                  # DEVELOPER_CONTACT (memo salutation)
+    dev_info_date: Optional[date] = None                         # DEV_INFO_DATE (date developer info received)
     analysis_date: date = field(default_factory=date.today)      # DATE_OF_ANALYSIS
     bond_title: str = "Special Assessment Revenue Bonds"         # BOND_TITLE
 
@@ -103,6 +107,7 @@ class ModelConfig:
     inflation_asp: float = 0.0            # INFLATION_ASP (annual home-price growth)
     inflation_start: int = 2027           # INFLATION_START (calendar year)
     months_lot_to_close: int = 6          # MONTHS_LOT_TO_CLOSE (lot delivery → first closing)
+    absorption_pace_factor: float = 1.0   # ABSORPTION_PACE_FACTOR (stress: 100% = base pace)
     av_lag_years: int = 1                 # AV_LAG_YEARS (closing year → tax roll year)
     projection_years: int = 40            # PROJECTION_YEARS
 

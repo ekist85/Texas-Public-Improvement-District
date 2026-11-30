@@ -570,7 +570,7 @@ def _tests(ws, cfg: ModelConfig, bm: BondModel):
         _cell(ws, r, 6, f'=IF(E{r}>={cfg.min_vtl},"Yes","No")', None, f, align=_CENTER)
     r += 2
     ws.cell(row=r, column=1, value="Value at delivery = closed homes at ASP plus remaining lots at the "
-            "as-developed lot value from Developer Information. Replace with the appraisal once available."
+            "as-developed lot value from Development Inputs. Replace with the appraisal once available."
             ).font = _NOTE_FONT
 
 

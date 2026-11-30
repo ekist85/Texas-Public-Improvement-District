@@ -1,11 +1,16 @@
 """
-inputs.py — Build and read the Texas PID Inputs workbook.
+inputs.py — Build and read the Texas PID inputs workbook.
 
-Sheets (same convention as the UT PID and Texas Reimbursement models):
-  Inputs                — col B Title, col C Value (yellow = edit), col D Range Name, col E Notes
-  Developer Information — product setup grid + improvement area / series table
+Same house layout as the Utah PID, Colorado metro district and Arizona CFD
+inputs templates:
+
+  Inputs                — col B Title, col C Value (yellow = edit), col D Range Name, col E Notes;
+                          navy title, italic instruction line, mid-blue section bands
+  Development Inputs    — PRODUCT SETUP grid (one column per lot type, up to 8) and
+                          IMPROVEMENT AREAS / BOND SERIES table (one row per series, up to 10)
   Overlapping Taxes     — taxing entities and rates; total-rate cap test
-  Deal Comparables      — recent Texas PID financings for reference (not read by the model)
+  Texas PID Reference   — installment calendar, PID Act provisions, typical city policy items
+  Deal Comparables      — recent Texas PID financings (reference only — not read by the model)
 
     build_inputs_template(path, cfg)   -> writes a styled workbook populated from cfg
     load_inputs(path)                  -> ModelConfig
@@ -19,11 +24,13 @@ from typing import Optional
 
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from .config import ModelConfig, OverlappingTax, Phase, Product, sample_config
 
-# ── House style (matches Viridian PID Inputs / reimbursement report) ─────────
+# ── House style (Utah / Colorado / Arizona inputs templates) ─────────────────
 NAVY, MID_BLUE, LIGHT = "1F4E79", "2E6FA3", "D6E4F0"
 YELLOW, GRAY_TXT = "FFF2CC", "595959"
 _THIN = Side(style="thin", color="BFBFBF")
@@ -40,11 +47,11 @@ F_NOTE = Font(name="Calibri", size=9, italic=True, color=GRAY_TXT)
 
 FILL = lambda c: PatternFill("solid", fgColor=c)  # noqa: E731
 
-FMT_DOLLAR = '"$"#,##0'
-FMT_DOLLAR2 = '"$"#,##0.00'
+FMT_DOLLAR = "#,##0"
+FMT_DOLLAR2 = "#,##0.00"
 FMT_RATE = '"$"0.0000'
 FMT_PCT = "0.000%"
-FMT_DATE = "mm/dd/yyyy"
+FMT_DATE = "m/d/yyyy"
 FMT_NUM = "#,##0"
 FMT_X = '0.00"x"'
 
@@ -52,79 +59,91 @@ MAX_PRODUCTS = 8
 MAX_PHASES = 10
 MAX_TAXES = 12
 
+DEV_SHEET = "Development Inputs"
+_DEV_SHEET_OLD = "Developer Information"          # earlier versions of the template
+
 # ── Inputs sheet definition ──────────────────────────────────────────────────
-# (label, range_name, attribute, format, note)   — None label = section header
+# (label, range_name, attribute, format, note)   — None range = section header
 INPUT_ROWS: list[tuple] = [
     ("Basic Inputs", None, None, None, None),
-    ("PID Name", "TITLE1", "pid_name", None, "Appears on every output page"),
-    ("Analysis", "TITLE2", "analysis_type", None, None),
-    ("City (Issuer)", "CITY", "city", None, "Issuer of the special assessment revenue bonds"),
+    ("Public Improvement District Name", "TITLE1", "pid_name", None, "appears on every output and the memo"),
+    ("City (Issuer)", "CITY", "city", None, "issuer of the special assessment revenue bonds"),
     ("County", "TITLE3", "county", None, None),
-    ("Developer", "DEVELOPER_NAME", "developer", None, "Memo addressee"),
+    ("Developer", "DEVELOPER_NAME", "developer", None, "memo addressee"),
+    ("Developer Address", "DEVELOPER_ADDRESS", "developer_address", None, "memo addressee — street"),
+    ("Developer City/State/Zip", "DEVELOPER_CITY_STATE_ZIP", "developer_city_state_zip", None,
+     "memo addressee — city/state/zip"),
+    ("Developer Contact (salutation)", "DEVELOPER_CONTACT", "developer_contact", None,
+     "memo greeting, e.g. first name; blank ⇒ developer name"),
+    ("Developer Information Date", "DEV_INFO_DATE", "dev_info_date", FMT_DATE,
+     "date the developer provided the assumptions (memo)"),
+    ("Analysis", "TITLE2", "analysis_type", None, None),
     ("Bond Title", "BOND_TITLE", "bond_title", None, None),
-    ("Date of the Analysis", "DATE_OF_ANALYSIS", "analysis_date", FMT_DATE, None),
+    ("Date of the Analysis", "DATE_OF_ANALYSIS", "analysis_date", FMT_DATE, "memo date"),
 
     ("Equivalent Tax Rate", None, None, None, None),
     ("PID Rate Method", "PID_RATE_METHOD", "pid_rate_method", None,
-     "Input = use TAX_RATE_PID; Overlapping Cap = MAX_TOTAL_TAX_RATE less overlapping taxes"),
-    ("Tax Rate for PID (per $100 AV)", "TAX_RATE_PID", "tax_rate_pid", FMT_RATE,
-     "Annual installment = ASP / 100 x this rate"),
-    ("Maximum Total Tax Rate (per $100 AV)", "MAX_TOTAL_TAX_RATE", "max_total_tax_rate", FMT_RATE,
-     "City PID policy cap on overlapping taxes + PID (commonly ~$3.00)"),
+     "Input = TAX_RATE_PID; Overlapping Cap = cap less overlapping taxes"),
+    ("Tax Rate for PID (per $100 of value)", "TAX_RATE_PID", "tax_rate_pid", FMT_RATE,
+     "annual installment = ASP / 100 × this rate"),
+    ("Maximum Total Tax Rate (per $100 of value)", "MAX_TOTAL_TAX_RATE", "max_total_tax_rate", FMT_RATE,
+     "city PID policy cap: overlapping taxes + PID"),
 
     ("Fees", None, None, None, None),
     ("Costs of Issuance", "COI_FEE", "coi_fee", FMT_PCT, "% of par; legal, MA, trustee, AG, appraisal, SAP"),
-    ("Underwriter's Discount", "UWD_FEE", "uwd_fee", FMT_PCT, "% of par; Texas PID deals typically 2.5% - 3.0%"),
+    ("Underwriter's Discount", "UWD_FEE", "uwd_fee", FMT_PCT, "% of par; Texas PID deals 2.5%–3.0%"),
     ("Administrative Fund (initial deposit)", "ADMIN_FEE", "admin_fee", FMT_PCT, "% of par"),
     ("City Development / PID Fee", "CITY_FEE", "city_fee", FMT_PCT, "% of par, if the city charges one"),
     ("Fixed Administration Fee Per Lot", "ADMIN_FEE_FIXED_LOT", "admin_fee_fixed_lot", FMT_DOLLAR2,
-     "$/lot/yr collected in the annual installment"),
+     "$/lot/yr, collected in the annual installment"),
     ("Fixed Administration Cost Per Series", "ADMIN_FEE_FIXED_SERIES", "admin_fee_fixed_series", FMT_DOLLAR,
-     "$/yr per bond series (city / PID administrator), spread across its lots"),
-    ("Administrative Expense Escalator", "ADMIN_ESCALATOR", "admin_escalator", FMT_PCT, "Annual growth"),
+     "$/yr per bond series, spread across its lots"),
+    ("Administrative Expense Escalator", "ADMIN_ESCALATOR", "admin_escalator", FMT_PCT, "annual growth"),
     ("Delinquency & Prepayment Reserve Deposit", "DP_RESERVE_DEPOSIT", "dp_reserve_deposit", FMT_PCT,
-     "% of par at closing; topped up from additional interest"),
+     "% of par at closing; grown from additional interest"),
     ("Reserve Fund Method", "RESERVE_METHOD", "reserve_method", None,
-     "125% Average Annual DS | Maximum Annual DS | 10% of Par | Lesser of 3-Prong"),
+     "125% Avg DS | Maximum Annual DS | 10% of Par | Lesser of 3-Prong"),
 
-    ("Structuring Assumptions", None, None, None, None),
-    ("Bond Interest Rate", "BONDRATE", "bond_rate", FMT_PCT,
-     "Coupon; also the assessment interest rate (see Deal Comparables)"),
-    ("Rate Add (sizing haircut)", "RATE_ADD", "rate_add", FMT_PCT,
-     "Added to the discount rate when sizing; 0% = size to full capacity"),
-    ("Additional Interest (PID Act §372.018)", "ADDITIONAL_INTEREST", "additional_interest", FMT_PCT,
-     "Up to 0.50% on outstanding assessments"),
-    ("Final Maturity (years)", "FINAL_MAT_YRS", "final_mat_yrs", FMT_NUM, None),
-    ("Principal Maturity (month)", "PRIN_MATURITY", "prin_maturity", FMT_NUM, "Texas PID bonds: September 1"),
-    ("Interest Maturity (month)", "INT_MATURITY", "int_maturity", FMT_NUM, "Other semiannual date: March 1"),
-    ("Capitalized Interest Period (months)", "CAPI_PERIOD", "capi_period", FMT_NUM,
-     "Default for every series; override by series on Developer Information"),
-    ("Years to First Par Call", "FIRST_PAR_CALL_YRS", "first_par_call_yrs", FMT_NUM,
-     "Recent deals: 7-10 years at par"),
-    ("Tax Collection %", "TAX_COLLECTION_PRC", "tax_collection", FMT_PCT, "Applied to sizing revenues"),
-    ("Debt Service Coverage Factor", "DSC_FACTOR", "dsc_factor", "0.00", "1.00 = size to full installment"),
-    ("Principal Rounding ($)", "ROUND_TO", "round_to", FMT_DOLLAR, "Recent Texas PID deals use $1,000"),
-    ("Minimum Value-to-Lien", "MIN_VTL", "min_vtl", FMT_X, "City policy; often 3:1 (some 2:1 with TIRZ)"),
-    ("Size Bonds to Improvement Costs?", "SIZE_TO_COSTS", "size_to_costs", None,
-     "Yes = issue only what the costs require"),
-    ("Cap Bonds at Value-to-Lien?", "SIZE_TO_VTL", "size_to_vtl", None, "Yes = par no greater than value / MIN_VTL"),
+    ("Structuring", None, None, None, None),
+    ("Bond Interest Rate", "BONDRATE", "bond_rate", FMT_PCT, "coupon; also the assessment interest rate"),
+    ("Rate Add (sizing haircut)", "RATE_ADD", "rate_add", FMT_PCT, "added to the sizing rate; 0% = full capacity"),
+    ("Additional Interest (PID Act § 372.018)", "ADDITIONAL_INTEREST", "additional_interest", FMT_PCT,
+     "up to 0.50% on outstanding assessments"),
+    ("Final Maturity (yrs)", "FINAL_MAT_YRS", "final_mat_yrs", None, None),
+    ("Principal Maturity Month", "PRIN_MATURITY", "prin_maturity", None, "1-12; Texas PID bonds: September"),
+    ("Interest Maturity Month", "INT_MATURITY", "int_maturity", None, "1-12; other coupon date: March"),
+    ("Capitalized Interest Period (months)", "CAPI_PERIOD", "capi_period", None,
+     "default; override by series on Development Inputs"),
+    ("Years to First Par Call", "FIRST_PAR_CALL_YRS", "first_par_call_yrs", None, "recent deals: 7–10 years"),
+    ("Tax Collection %", "TAX_COLLECTION_PRC", "tax_collection", FMT_PCT, "applied to sizing revenues"),
+    ("Debt Service Coverage Factor", "DSC_FACTOR", "dsc_factor", "#,##0.000", "x; 1.00 = size to the installment"),
+    ("Principal Rounding ($)", "ROUND_TO", "round_to", FMT_DOLLAR, "Texas PID bonds: $1,000"),
+    ("Minimum Value-to-Lien", "MIN_VTL", "min_vtl", FMT_X, "city policy; often 3:1 (2:1 seen with a TIRZ)"),
+    ("Size Bonds to Improvement Costs", "SIZE_TO_COSTS", "size_to_costs", None,
+     "Yes/No — Yes = issue only what costs require"),
+    ("Cap Bonds at Value-to-Lien", "SIZE_TO_VTL", "size_to_vtl", None, "Yes/No — Yes = par ≤ value ÷ MIN_VTL"),
 
-    ("Development Assumptions", None, None, None, None),
-    ("Inflation Rate for Home Prices", "INFLATION_ASP", "inflation_asp", FMT_PCT, None),
-    ("Inflation Start (year)", "INFLATION_START", "inflation_start", "0", None),
-    ("Months from Lot Delivery to First Closing", "MONTHS_LOT_TO_CLOSE", "months_lot_to_close", FMT_NUM, None),
-    ("Assessed Value Lag (years)", "AV_LAG_YEARS", "av_lag_years", FMT_NUM, "Closing year to tax roll year"),
-    ("Projection Horizon (years)", "PROJECTION_YEARS", "projection_years", FMT_NUM, None),
+    ("Stress Testing", None, None, None, None),
+    ("Home Sales Pace (% of forecast)", "ABSORPTION_PACE_FACTOR", "absorption_pace_factor", FMT_PCT,
+     "100% = base; 50% halves the monthly pace"),
+
+    ("Development & Valuation", None, None, None, None),
+    ("Inflation Rate (home prices)", "INFLATION_ASP", "inflation_asp", FMT_PCT, None),
+    ("Inflation Start Year", "INFLATION_START", "inflation_start", None, "home-price inflation begins this year"),
+    ("Months from Lot Delivery to First Closing", "MONTHS_LOT_TO_CLOSE", "months_lot_to_close", None, None),
+    ("AV Lag (years)", "AV_LAG_YEARS", "av_lag_years", None, "closing year to tax roll year"),
+    ("Projection Horizon (years)", "PROJECTION_YEARS", "projection_years", None, None),
 
     ("Homeowner Cost Comparison (PID vs. No PID)", None, None, None, None),
     ("Homeowner Mortgage Rate", "MORTGAGE_RATE", "mortgage_rate", FMT_PCT, None),
-    ("Mortgage Term (years)", "MORTGAGE_TERM", "mortgage_term", FMT_NUM, None),
+    ("Mortgage Term (yrs)", "MORTGAGE_TERM", "mortgage_term", None, None),
     ("Mortgage Loan as % of Home Price", "MORTGAGE_LTV", "mortgage_ltv", FMT_PCT, None),
-    ("Home Price as Multiple of Lot Price", "HOME_PRICE_MULTIPLE", "home_price_multiple", "0.00",
-     "Each $1 of lot cost the PID doesn't fund adds this much to the home price"),
+    ("Home Price as Multiple of Lot Price", "HOME_PRICE_MULTIPLE", "home_price_multiple", "#,##0.00",
+     "each $1 of lot cost not PID-funded adds this to price"),
 ]
 
 INPUT_FIRST_ROW = 5
+DATE_ATTRS = {"analysis_date", "dev_info_date"}
 CHOICES = {
     "PID_RATE_METHOD": '"Input,Overlapping Cap"',
     "RESERVE_METHOD": '"125% Average Annual DS,Maximum Annual DS,10% of Par,Lesser of 3-Prong"',
@@ -132,25 +151,28 @@ CHOICES = {
     "SIZE_TO_VTL": '"Yes,No"',
 }
 
-# Developer Information layout
+# Development Inputs layout (row/column positions are fixed — the Excel model links to them)
 DI_PROD_HDR_ROW, DI_PROD_FIRST_COL = 5, 3          # product grid header row / first product col (C)
 DI_PROD_FIELDS = [("Product Name", "name", None),
-                  ("Average Selling Price ($)", "avg_selling_price", FMT_DOLLAR),
+                  ("Base ASP ($)", "avg_selling_price", FMT_DOLLAR),
                   ("As-Developed Lot Value ($)", "lot_value", FMT_DOLLAR),
-                  ("Absorption (homes / month)", "absorption_per_month", "0.0")]
+                  ("Pacing Per Month", "absorption_per_month", "#,##0.0")]
+DI_TOTAL_UNITS_ROW = DI_PROD_HDR_ROW + 1 + len(DI_PROD_FIELDS)        # 10 (calculated)
 DI_PHASE_HDR_ROW = 13
 DI_PHASE_FIXED = [("Improvement Area / Series", 24, None),
-                  ("Lot Delivery Date", 14, FMT_DATE),
-                  ("Bond Delivery Date", 14, FMT_DATE),
-                  ("Improvement Costs ($)", 16, FMT_DOLLAR),
-                  ("CAPI Months (blank = default)", 14, FMT_NUM)]
+                  ("Lot Delivery Date", 13, FMT_DATE),
+                  ("Bond Delivery Date", 13, FMT_DATE),
+                  ("Improvement Costs ($)", 15, FMT_DOLLAR),
+                  ("CAPI Months (blank = default)", 13, None)]
+DI_LOT_COL0 = 2 + len(DI_PHASE_FIXED)               # G = lots for product 1
+DI_TOTAL_COL = DI_LOT_COL0 + MAX_PRODUCTS           # O = total lots
 
 
 def _title(ws, text: str, sub: str, last_col: int):
     ws.merge_cells(start_row=1, start_column=2, end_row=1, end_column=last_col)
     c = ws.cell(row=1, column=2, value=text)
     c.font, c.fill, c.alignment = F_TITLE, FILL(NAVY), Alignment(vertical="center")
-    ws.row_dimensions[1].height = 22
+    ws.row_dimensions[1].height = 20
     s = ws.cell(row=2, column=2, value=sub)
     s.font = F_SUB
 
@@ -163,18 +185,96 @@ def _hdr(ws, row: int, col: int, text: str):
 
 
 def _section(ws, row: int, text: str, first_col: int, last_col: int):
-    for col in range(first_col, last_col + 1):
-        ws.cell(row=row, column=col).fill = FILL(MID_BLUE)
+    ws.merge_cells(start_row=row, start_column=first_col, end_row=row, end_column=last_col)
     c = ws.cell(row=row, column=first_col, value=text)
-    c.font = F_SECTION
+    c.font, c.fill = F_SECTION, FILL(MID_BLUE)
 
 
-def _input_cell(ws, row: int, col: int, value, fmt: Optional[str]):
+def _input_cell(ws, row: int, col: int, value, fmt: Optional[str], align: str = "right"):
     c = ws.cell(row=row, column=col, value=value)
     c.font, c.fill, c.border = F_INPUT, FILL(YELLOW), BORDER
+    c.alignment = Alignment(horizontal=align, vertical="center")
     if fmt:
         c.number_format = fmt
     return c
+
+
+def _ref_table(ws, row: int, title: str, sub: Optional[str], heads: list[str], rows: list[tuple]) -> int:
+    """Navy-titled reference block (Utah 'Property Tax Reference' style). Returns next free row."""
+    ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=4)
+    c = ws.cell(row=row, column=2, value=title)
+    c.font, c.fill = F_TITLE, FILL(NAVY)
+    row += 1
+    if sub:
+        ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=4)
+        s = ws.cell(row=row, column=2, value=sub)
+        s.font, s.alignment = F_SUB, Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[row].height = 26
+        row += 1
+    row += 1
+    for j, h in enumerate(heads):
+        _hdr(ws, row, 2 + j, h)
+    if len(heads) == 2:
+        ws.cell(row=row, column=4).fill, ws.cell(row=row, column=4).border = FILL(LIGHT), BORDER
+        ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=4)
+    for vals in rows:
+        row += 1
+        for j, v in enumerate(vals):
+            cell = ws.cell(row=row, column=2 + j, value=v)
+            cell.border = BORDER
+            cell.font = F_LABEL if j == 0 else F_NOTE
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+        if len(vals) == 2:
+            ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=4)
+    return row + 3
+
+
+def _texas_reference(ws):
+    ws.sheet_view.showGridLines = False
+    for col, w in {"A": 2, "B": 30, "C": 26, "D": 70}.items():
+        ws.column_dimensions[col].width = w
+    r = _ref_table(
+        ws, 1, "Texas PID Annual Installment Calendar",
+        "Annual installments are billed and collected with ad valorem taxes; bond principal is structured "
+        "on September 1 with interest on March 1 and September 1, so each year's installments are in hand "
+        "before the payments they support.",
+        ["Date", "Event"],
+        [("Summer (before billing)", "City reviews and updates the Service and Assessment Plan and the "
+                                     "assessment roll for the coming year (PID Act § 372.013)."),
+         ("~October 1", "Annual installments billed with the property tax bill."),
+         ("January 31", "Annual installments due; unpaid installments become delinquent February 1 "
+                        "(Tax Code § 31.02)."),
+         ("March 1", "Bond interest payment."),
+         ("September 1", "Bond principal and interest payment.")])
+    r = _ref_table(
+        ws, r, "Key PID Act Provisions (Local Government Code Chapter 372, Subchapter A)",
+        "Reference only — confirm citations with bond counsel before relying on them.",
+        ["Provision", "Treatment in the model"],
+        [("Special assessments, not taxes", "Each lot carries an assessment levied under the Service and "
+                                            "Assessment Plan, payable in annual installments."),
+         ("Annual installment components", "Principal and interest on the assessment, additional interest and "
+                                           "annual collection (administrative) costs — PID Act § 372.018."),
+         ("Additional interest (§ 372.018)", "Up to 0.50% on outstanding assessments; funds the Delinquency & "
+                                             "Prepayment Reserve, then redeems bonds (ADDITIONAL_INTEREST)."),
+         ("Special assessment revenue bonds", "Issued by the city, secured only by the assessments in the "
+                                              "improvement area; approved by the Attorney General (Gov't Code "
+                                              "Ch. 1202). Typically not rated, limited offering."),
+         ("Improvement areas", "Each improvement area is assessed and financed by its own series when its lots "
+                               "are delivered (Development Inputs, one row per series).")])
+    _ref_table(
+        ws, r, "City PID Policy Items (typical — confirm for each city)",
+        "Recent Texas deals in parentheses; see Deal Comparables.",
+        ["Item", "Typical / Observed"],
+        [("Minimum value-to-lien", "3:1 is common; 2:1 accepted with a TIRZ offset (Princeton Eastridge IA #4, "
+                                   "2025: 2.0x)."),
+         ("Maximum equivalent tax rate", "Set by the city (Princeton: $0.80 gross; Austin Estancia: no more than "
+                                         "125% of the city's tax rate)."),
+         ("Maximum total tax rate", "Overlapping taxes plus the PID equivalent rate, often around $3.00 per "
+                                    "$100 (MAX_TOTAL_TAX_RATE)."),
+         ("Reserve fund", "Lesser of MADS / 125% average annual DS / 10% of par; Austin Estancia IA #3 is 10% "
+                          "of par (RESERVE_METHOD)."),
+         ("Bond terms", "30-year final, par call in 7–10 years, $1,000 principal increments, $100,000 minimum "
+                        "denominations (some smaller deals $25,000).")])
 
 
 # ── Template builder ─────────────────────────────────────────────────────────
@@ -187,10 +287,11 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
     ws = wb.active
     ws.title = "Inputs"
     ws.sheet_view.showGridLines = False
-    for col, w in {"A": 2, "B": 44, "C": 44, "D": 26, "E": 62}.items():
+    for col, w in {"A": 2, "B": 42, "C": 38, "D": 34, "E": 52}.items():
         ws.column_dimensions[col].width = w
-    _title(ws, f"{cfg.pid_name} — Inputs",
-           "Edit the yellow Value cells only. Range names in column D are what the Python model reads.", 5)
+    _title(ws, cfg.pid_name,
+           "Edit the yellow Value cells, then run the notebook (or python main.py). Range names in column D "
+           "are what the model reads; Development Inputs holds the lot types and improvement areas.", 5)
     for col, txt in zip(range(2, 6), ["Title", "Value", "Range Name", "Notes"]):
         _hdr(ws, 4, col, txt)
 
@@ -201,9 +302,8 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
         else:
             lc = ws.cell(row=r, column=2, value=label)
             lc.font, lc.border = F_LABEL, BORDER
-            _input_cell(ws, r, 3, getattr(cfg, attr), fmt)
-            ws.cell(row=r, column=3).alignment = Alignment(
-                horizontal="left" if isinstance(getattr(cfg, attr), str) else "right")
+            v = getattr(cfg, attr)
+            _input_cell(ws, r, 3, v, fmt, "left" if isinstance(v, str) else "right")
             dc = ws.cell(row=r, column=4, value=rng)
             dc.font, dc.border = F_NOTE, BORDER
             nc = ws.cell(row=r, column=5, value=note)
@@ -212,55 +312,57 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
                 dv = DataValidation(type="list", formula1=CHOICES[rng], allow_blank=False)
                 ws.add_data_validation(dv)
                 dv.add(ws.cell(row=r, column=3))
-            wb.defined_names[rng] = openpyxl.workbook.defined_name.DefinedName(
-                rng, attr_text=f"Inputs!$C${r}")
+            wb.defined_names[rng] = DefinedName(rng, attr_text=f"Inputs!$C${r}")
         r += 1
     ws.freeze_panes = "B5"
 
-    # Developer Information -----------------------------------------------------
-    di = wb.create_sheet("Developer Information")
+    # Development Inputs --------------------------------------------------------
+    di = wb.create_sheet(DEV_SHEET)
     di.sheet_view.showGridLines = False
-    n_phase_cols = len(DI_PHASE_FIXED) + MAX_PRODUCTS + 1
-    last = 1 + n_phase_cols
+    last = DI_TOTAL_COL
     di.column_dimensions["A"].width = 2
-    di.column_dimensions["B"].width = 30
-    _title(di, "Developer Information",
-           "Products (one column each) and improvement areas / bond series (one row each). "
-           "Yellow cells are inputs; lot columns follow the product order above.", last)
+    di.column_dimensions["B"].width = 28
+    for c in range(3, last + 1):
+        di.column_dimensions[get_column_letter(c)].width = 13
+    _title(di, "Development Inputs",
+           "Per-product grid (up to 8 lot types) and one row per improvement area / bond series (up to 10). "
+           "Enter lots by lot type in the yellow cells; lot columns follow the product order above.", last)
 
-    _section(di, 4, "PRODUCT SETUP  (one column per lot type, up to 8)", 2, 2 + MAX_PRODUCTS)
+    _section(di, 4, "PRODUCT SETUP  (one column per lot type; blank columns are ignored)", 2, 2 + MAX_PRODUCTS)
     _hdr(di, DI_PROD_HDR_ROW, 2, "Parameter")
     for i in range(MAX_PRODUCTS):
         _hdr(di, DI_PROD_HDR_ROW, DI_PROD_FIRST_COL + i, f"Product {i + 1}")
     for j, (label, attr, fmt) in enumerate(DI_PROD_FIELDS):
         row = DI_PROD_HDR_ROW + 1 + j
         c = di.cell(row=row, column=2, value=label)
-        c.font, c.border = F_LABEL, BORDER
+        c.font, c.border = Font(name="Calibri", size=11), BORDER
         for i in range(MAX_PRODUCTS):
             val = getattr(cfg.products[i], attr) if i < len(cfg.products) else None
-            _input_cell(di, row, DI_PROD_FIRST_COL + i, val, fmt)
-    note_r = DI_PROD_HDR_ROW + 1 + len(DI_PROD_FIELDS)
-    di.cell(row=note_r, column=2,
-            value="Lot value is the as-developed (finished lot) value used for value-to-lien; "
-                  "commonly ~20% of ASP or the appraised value.").font = F_NOTE
-    _section(di, DI_PHASE_HDR_ROW - 1, "IMPROVEMENT AREAS / BOND SERIES  (one row per series, up to 10)",
-             2, last)
-    col = 2
-    for label, w, _ in DI_PHASE_FIXED:
-        _hdr(di, DI_PHASE_HDR_ROW, col, label)
-        di.column_dimensions[openpyxl.utils.get_column_letter(col)].width = max(
-            w, di.column_dimensions[openpyxl.utils.get_column_letter(col)].width or 0)
-        col += 1
-    lot_col0 = col
+            _input_cell(di, row, DI_PROD_FIRST_COL + i, val, fmt, "center" if attr == "name" else "right")
+    c = di.cell(row=DI_TOTAL_UNITS_ROW, column=2, value="Total Units")
+    c.font, c.border = Font(name="Calibri", size=11), BORDER
+    p0, p1 = DI_PHASE_HDR_ROW + 1, DI_PHASE_HDR_ROW + MAX_PHASES
     for i in range(MAX_PRODUCTS):
-        L = openpyxl.utils.get_column_letter(DI_PROD_FIRST_COL + i)
-        _hdr(di, DI_PHASE_HDR_ROW, lot_col0 + i,
-             f'=IF(\'Developer Information\'!{L}{DI_PROD_HDR_ROW + 1}="","Lots - Product {i + 1}",'
-             f'"Lots - "&\'Developer Information\'!{L}{DI_PROD_HDR_ROW + 1})')
-        di.column_dimensions[openpyxl.utils.get_column_letter(lot_col0 + i)].width = 13
-    tot_col = lot_col0 + MAX_PRODUCTS
-    _hdr(di, DI_PHASE_HDR_ROW, tot_col, "Total Lots")
-    di.column_dimensions[openpyxl.utils.get_column_letter(tot_col)].width = 11
+        L = get_column_letter(DI_LOT_COL0 + i)
+        t = di.cell(row=DI_TOTAL_UNITS_ROW, column=DI_PROD_FIRST_COL + i, value=f"=SUM({L}{p0}:{L}{p1})")
+        t.font, t.border, t.number_format = F_CALC, BORDER, FMT_NUM
+    di.cell(row=DI_TOTAL_UNITS_ROW + 1, column=2,
+            value="Total Units is calculated from the improvement areas below. Lot value is the as-developed "
+                  "(finished-lot) value used for value-to-lien — commonly ~20% of ASP, or the appraised value. "
+                  "Pacing Per Month: homes closed per month once that type's lots are open.").font = F_NOTE
+
+    _section(di, DI_PHASE_HDR_ROW - 1, "IMPROVEMENT AREAS / BOND SERIES  (one row per series; up to 10)", 2, last)
+    for j, (label, w, _) in enumerate(DI_PHASE_FIXED):
+        _hdr(di, DI_PHASE_HDR_ROW, 2 + j, label)
+        if j:
+            di.column_dimensions[get_column_letter(2 + j)].width = w
+    di.row_dimensions[DI_PHASE_HDR_ROW].height = 30
+    for i in range(MAX_PRODUCTS):
+        L = get_column_letter(DI_PROD_FIRST_COL + i)
+        _hdr(di, DI_PHASE_HDR_ROW, DI_LOT_COL0 + i,
+             f'=IF(\'{DEV_SHEET}\'!{L}{DI_PROD_HDR_ROW + 1}="","Lots - Product {i + 1}",'
+             f'"Lots - "&\'{DEV_SHEET}\'!{L}{DI_PROD_HDR_ROW + 1})')
+    _hdr(di, DI_PHASE_HDR_ROW, DI_TOTAL_COL, "Total Lots")
 
     names = [p.name for p in cfg.products]
     for k in range(MAX_PHASES):
@@ -269,47 +371,49 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
         vals = [ph.name, ph.lot_delivery, ph.bond_delivery, ph.improvement_costs, ph.capi_months] \
             if ph else [None] * 5
         for j, (v, (_, _, fmt)) in enumerate(zip(vals, DI_PHASE_FIXED)):
-            _input_cell(di, row, 2 + j, v, fmt)
+            _input_cell(di, row, 2 + j, v, fmt, "left" if j == 0 else "right")
         for i in range(MAX_PRODUCTS):
             v = ph.lots.get(names[i]) if (ph and i < len(names)) else None
-            _input_cell(di, row, lot_col0 + i, v, FMT_NUM)
-        a = openpyxl.utils.get_column_letter(lot_col0)
-        b = openpyxl.utils.get_column_letter(lot_col0 + MAX_PRODUCTS - 1)
-        t = di.cell(row=row, column=tot_col, value=f"=SUM({a}{row}:{b}{row})")
+            _input_cell(di, row, DI_LOT_COL0 + i, v, FMT_NUM)
+        a, b = get_column_letter(DI_LOT_COL0), get_column_letter(DI_LOT_COL0 + MAX_PRODUCTS - 1)
+        t = di.cell(row=row, column=DI_TOTAL_COL, value=f"=SUM({a}{row}:{b}{row})")
         t.font, t.border, t.number_format = F_CALC, BORDER, FMT_NUM
-    trow = DI_PHASE_HDR_ROW + 1 + MAX_PHASES
+    trow = p1 + 1
     c = di.cell(row=trow, column=2, value="Total")
-    c.font = F_HDR
-    for colx in [5] + list(range(lot_col0, tot_col + 1)):
-        L = openpyxl.utils.get_column_letter(colx)
-        cc = di.cell(row=trow, column=colx,
-                     value=f"=SUM({L}{DI_PHASE_HDR_ROW + 1}:{L}{trow - 1})")
-        cc.font, cc.fill, cc.border = F_HDR, FILL(LIGHT), BORDER
-        cc.number_format = FMT_DOLLAR if colx == 5 else FMT_NUM
+    c.font, c.fill, c.border = F_HDR, FILL(LIGHT), BORDER
+    for colx in range(3, DI_TOTAL_COL + 1):
+        cc = di.cell(row=trow, column=colx)
+        cc.fill, cc.border = FILL(LIGHT), BORDER
+        if colx == 5 or colx >= DI_LOT_COL0:
+            L = get_column_letter(colx)
+            cc.value = f"=SUM({L}{p0}:{L}{p1})"
+            cc.font, cc.number_format = F_HDR, FMT_NUM
     di.cell(row=trow + 2, column=2,
-            value="Each row is one improvement area financed by its own series of bonds. "
-                  "Assessments are levied on the lots in that area when its bonds are issued.").font = F_NOTE
+            value="Each row is one improvement area financed by its own series of special assessment revenue "
+                  "bonds. Assessments are levied on that area's lots when its bonds are issued.").font = F_NOTE
     di.freeze_panes = "C6"
 
     # Overlapping Taxes ---------------------------------------------------------
     ot = wb.create_sheet("Overlapping Taxes")
     ot.sheet_view.showGridLines = False
-    for col, w in {"A": 2, "B": 40, "C": 16, "D": 18, "E": 50}.items():
+    for col, w in {"A": 2, "B": 40, "C": 16, "D": 18, "E": 44}.items():
         ot.column_dimensions[col].width = w
-    _title(ot, "Overlapping Taxes", "Rates per $100 of assessed value for the taxing units overlapping the PID.", 5)
+    _title(ot, "Overlapping Taxes",
+           "Rates per $100 of taxable value for the taxing units overlapping the PID (city, county, ISD, "
+           "college, ESD, MUD …). Used for the total-rate cap test and the homeowner comparison.", 5)
     for col, txt in zip(range(2, 5), ["Taxing Entity", "Type", "Tax Rate"]):
         _hdr(ot, 4, col, txt)
     for k in range(MAX_TAXES):
         row = 5 + k
         t = cfg.overlapping_taxes[k] if k < len(cfg.overlapping_taxes) else None
-        _input_cell(ot, row, 2, t.entity if t else None, None)
-        _input_cell(ot, row, 3, t.entity_type if t else None, None)
+        _input_cell(ot, row, 2, t.entity if t else None, None, "left")
+        _input_cell(ot, row, 3, t.entity_type if t else None, None, "center")
         _input_cell(ot, row, 4, t.rate if t else None, FMT_RATE)
     end = 5 + MAX_TAXES
     rows = [
         ("Total Overlapping Tax Rate", f"=SUM(D5:D{end - 1})", None),
         ("Maximum Total Tax Rate (Inputs)", "=MAX_TOTAL_TAX_RATE", None),
-        ("Room for PID Equivalent Rate", f"=D{end + 1}-D{end}", "Maximum PID rate the cap allows"),
+        ("Room for PID Equivalent Rate", f"=D{end + 1}-D{end}", "maximum PID rate the cap allows"),
         ("PID Equivalent Rate in Model",
          '=IF(PID_RATE_METHOD="Input",TAX_RATE_PID,MAX(0,D{0}))'.format(end + 2), None),
         ("Total Tax Rate incl. PID", f"=D{end}+D{end + 3}", None),
@@ -319,11 +423,19 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
         row = end + j
         a = ot.cell(row=row, column=2, value=lab)
         a.font, a.fill, a.border = F_HDR, FILL(LIGHT), BORDER
+        for colx in (3, 4):
+            ot.cell(row=row, column=colx).fill = FILL(LIGHT)
+            ot.cell(row=row, column=colx).border = BORDER
         c = ot.cell(row=row, column=4, value=f)
-        c.font, c.border = F_INPUT, BORDER
+        c.font = F_HDR
         c.number_format = FMT_RATE
+        c.alignment = Alignment(horizontal="right")
         if note:
             ot.cell(row=row, column=5, value=note).font = F_NOTE
+    ot.freeze_panes = "B5"
+
+    # Texas PID Reference -------------------------------------------------------
+    _texas_reference(wb.create_sheet("Texas PID Reference"))
 
     # Deal Comparables ----------------------------------------------------------
     dc = wb.create_sheet("Deal Comparables")
@@ -332,7 +444,7 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
             "Call", "Top Coupon / Yield", "MMD Spread", "Value-to-Lien", "Underwriter", "Source"]
     widths = [12, 22, 40, 14, 12, 16, 16, 11, 11, 16, 60]
     for i, (h, w) in enumerate(zip(cols, widths)):
-        dc.column_dimensions[openpyxl.utils.get_column_letter(2 + i)].width = w
+        dc.column_dimensions[get_column_letter(2 + i)].width = w
     dc.column_dimensions["A"].width = 2
     _title(dc, "Recent Texas PID Financings (reference only — not read by the model)",
            "Compiled from EMMA official statements / limited offering memoranda and public pricing books. "
@@ -351,6 +463,9 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
                 c.number_format = FMT_DATE
     dc.freeze_panes = "C5"
 
+    for name in ("Inputs", DEV_SHEET, "Overlapping Taxes"):
+        wb[name].sheet_properties.tabColor = "FFC000"
+
     if return_workbook:
         return wb
     wb.save(path)
@@ -364,6 +479,14 @@ def _to_date(v) -> Optional[date]:
     if isinstance(v, date):
         return v
     return None
+
+
+def _dev_sheet(wb):
+    if DEV_SHEET in wb.sheetnames:
+        return wb[DEV_SHEET]
+    if _DEV_SHEET_OLD in wb.sheetnames:            # inputs files built before the rename
+        return wb[_DEV_SHEET_OLD]
+    raise KeyError(f"Inputs workbook has no '{DEV_SHEET}' sheet")
 
 
 def load_inputs(path: str) -> ModelConfig:
@@ -381,24 +504,24 @@ def load_inputs(path: str) -> ModelConfig:
 
     cfg = ModelConfig()
     for _, rng, attr, _, _ in INPUT_ROWS:
-        if rng is None or named.get(rng) is None:
+        if rng is None or named.get(rng) in (None, ""):
             continue
         cur = getattr(cfg, attr)
         v = named[rng]
-        if isinstance(cur, bool):
+        if attr in DATE_ATTRS:
+            v = _to_date(v) or cur
+        elif isinstance(cur, bool):
             v = str(v).lower().startswith("y")
         elif isinstance(cur, int):
             v = int(v)
         elif isinstance(cur, float):
             v = float(v)
-        elif isinstance(cur, date):
-            v = _to_date(v) or cur
         else:
             v = str(v).strip()
         setattr(cfg, attr, v)
 
     # Products
-    di = wb["Developer Information"]
+    di = _dev_sheet(wb)
     products = []
     for i in range(MAX_PRODUCTS):
         col = DI_PROD_FIRST_COL + i
@@ -411,7 +534,6 @@ def load_inputs(path: str) -> ModelConfig:
     cfg.products = [p for _, p in products]
 
     # Phases
-    lot_col0 = 2 + len(DI_PHASE_FIXED)
     phases = []
     for k in range(MAX_PHASES):
         row = DI_PHASE_HDR_ROW + 1 + k
@@ -420,7 +542,7 @@ def load_inputs(path: str) -> ModelConfig:
             continue
         lots = {}
         for i, p in products:
-            n = di.cell(row=row, column=lot_col0 + i).value
+            n = di.cell(row=row, column=DI_LOT_COL0 + i).value
             if n:
                 lots[p.name] = int(n)
         if not lots:
@@ -452,14 +574,16 @@ def load_inputs(path: str) -> ModelConfig:
 def _validate(cfg: ModelConfig) -> None:
     errs = []
     if not cfg.products:
-        errs.append("No products on Developer Information.")
+        errs.append(f"No products on {DEV_SHEET}.")
     if not cfg.phases:
-        errs.append("No improvement areas / series on Developer Information.")
+        errs.append(f"No improvement areas / series on {DEV_SHEET}.")
     for ph in cfg.phases:
         if ph.lot_delivery is None or ph.bond_delivery is None:
             errs.append(f"{ph.name}: lot delivery and bond delivery dates are required.")
     for p in cfg.products:
         if p.avg_selling_price <= 0:
-            errs.append(f"{p.name}: average selling price must be > 0.")
+            errs.append(f"{p.name}: base ASP must be > 0.")
+    if cfg.absorption_pace_factor <= 0:
+        errs.append("Home Sales Pace must be greater than 0%.")
     if errs:
         raise ValueError("Input errors:\n  " + "\n  ".join(errs))

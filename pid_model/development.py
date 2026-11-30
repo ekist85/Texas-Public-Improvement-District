@@ -48,7 +48,7 @@ class DevelopmentProjection:
             carry = 0.0                               # fractional pace carry-over
             m = month_start(queue[0][0])
             while m < horizon and sum(remaining.values()) > 0:
-                carry += prod.absorption_per_month
+                carry += prod.absorption_per_month * cfg.absorption_pace_factor
                 can_close = int(carry + 1e-9)
                 for open_dt, name, _ in queue:        # oldest open phase first
                     if can_close <= 0:

@@ -2,7 +2,7 @@
 excel_model.py — Standalone, fully recalculating Excel version of the Texas PID model.
 
 Every number in the workbook is a live Excel formula driven by three input tabs
-(Inputs, Developer Information, Overlapping Taxes) — the same tabs, layout and
+(Inputs, Development Inputs, Overlapping Taxes) — the same tabs, layout and
 range names as the Python inputs workbook, so the Python model can also read
 this file and the two can be reconciled.
 
@@ -38,23 +38,23 @@ from .report import (_BLUE_FILL, _BODY_FONT, _BOLD_FONT, _BORDER, _CENTER, _FMT_
                      _HEADER_FONT, _LEFT, _LIGHT_FILL, _NOTE_FONT, _RED_FILL, _RIGHT, _SUBHDR_FILL,
                      _TOTAL_FILL, _TOTAL_FONT, _WHITE_FILL, _band, _cell, _hdr, _section)
 
-DI = "'Developer Information'"
+DI = "'Development Inputs'"
 AB = "Absorption"
 NP, NS = MAX_PRODUCTS, MAX_PHASES                 # 8 products, 10 series
 PROD_ROW = {"name": DI_PROD_HDR_ROW + 1, "asp": DI_PROD_HDR_ROW + 2,
             "lotval": DI_PROD_HDR_ROW + 3, "pace": DI_PROD_HDR_ROW + 4}
-PH0 = DI_PHASE_HDR_ROW + 1                        # first phase row on Developer Information (14)
+PH0 = DI_PHASE_HDR_ROW + 1                        # first phase row on Development Inputs (14)
 PH1 = PH0 + NS - 1                                # last phase row (23)
 LOT_COL0 = 7                                      # column G = lots for product 1
 
 
 def pcol(p: int) -> str:
-    """Developer Information column for product p (1-based): C..J."""
+    """Development Inputs column for product p (1-based): C..J."""
     return CL(DI_PROD_FIRST_COL + p - 1)
 
 
 def lcol(p: int) -> str:
-    """Developer Information lot column for product p: G..N."""
+    """Development Inputs lot column for product p: G..N."""
     return CL(LOT_COL0 + p - 1)
 
 
@@ -174,7 +174,7 @@ def _absorption(ws):
                   f"=SUMPRODUCT(({opn}<=$A{r})*{lc}${AB_PH0}:{lc}${AB_PH0 + NS - 1})", _FMT_NUM)
             prev = "0" if i == 0 else f"{CL(AB_CUM0 + p - 1)}{r - 1}"
             _cell(ws, r, AB_CUM0 + p - 1,
-                  f"=MIN({av}{r},{prev}+N({DI}!{pcol(p)}${PROD_ROW['pace']}))", "#,##0.0")
+                  f"=MIN({av}{r},{prev}+N({DI}!{pcol(p)}${PROD_ROW['pace']})*ABSORPTION_PACE_FACTOR)", "#,##0.0")
     ws.freeze_panes = f"C{AB_M0}"
 
 
@@ -882,7 +882,7 @@ def _summary(ws):
         ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=LAST)
         _cell(ws, r, 2, v, fill=_band(i), align=_LEFT)
     r += 2
-    ws.cell(row=r, column=1, value="Recalculating model — edit the yellow cells on Inputs, Developer Information "
+    ws.cell(row=r, column=1, value="Recalculating model — edit the yellow cells on Inputs, Development Inputs "
             "and Overlapping Taxes; every other tab updates automatically.").font = _NOTE_FONT
 
 
@@ -893,7 +893,8 @@ def build_excel_model(path: str, cfg: Optional[ModelConfig] = None,
     wb = build_inputs_template(None, cfg, comparables, return_workbook=True)
     ws_in = wb["Inputs"]
     ws_in.cell(row=2, column=2, value="Recalculating Excel model — edit the yellow Value cells only; every other "
-               "tab updates automatically. Range names in column D are also read by the Python model.")
+               "tab updates automatically. Lot types and improvement areas are on Development Inputs. Range names "
+               "in column D are also read by the Python model.")
     wb.defined_names["PID_RATE"] = DefinedName("PID_RATE", attr_text=f"'Overlapping Taxes'!$D${5 + MAX_TAXES + 3}")
 
     comps = wb["Deal Comparables"]
@@ -902,7 +903,8 @@ def build_excel_model(path: str, cfg: Optional[ModelConfig] = None,
     sheets = {name: wb.create_sheet(name) for name in order}
     series = [wb.create_sheet(f"Series {k}") for k in range(1, NS + 1)]
     ab = wb.create_sheet(AB)
-    wb.move_sheet(comps, offset=len(wb.sheetnames) - wb.sheetnames.index("Deal Comparables") - 1)
+    for ref in (wb["Texas PID Reference"], comps):      # reference tabs go last
+        wb.move_sheet(ref, offset=len(wb.sheetnames) - wb.sheetnames.index(ref.title) - 1)
 
     _absorption(ab)
     for k, ws in enumerate(series, 1):
@@ -916,8 +918,6 @@ def build_excel_model(path: str, cfg: Optional[ModelConfig] = None,
     _tests(sheets["Tax Rate and VTL Tests"])
     _homeowner(sheets["Homeowner Cost Comparison"])
     _summary(sheets["Summary"])
-    for name in ("Inputs", "Developer Information", "Overlapping Taxes"):
-        wb[name].sheet_properties.tabColor = "FFC000"
     ab.sheet_properties.tabColor = "808080"
     for ws in wb.worksheets:
         ws.page_setup.orientation = "landscape"
