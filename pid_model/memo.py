@@ -53,16 +53,17 @@ div.WordSection1 { page: WordSection1; }
 @media screen { body { margin: 0.5in; } }
 .wd-footer { display: none; mso-element: footer; }
 body { font-family: Calibri, Arial, sans-serif; font-size: 11pt; color: #000; line-height: 1.35; margin: 0; }
-.page-header { width: 100%; border-collapse: collapse; border-bottom: 2px solid #002060; margin-bottom: 14px; }
+.page-header { width: 100%; border-collapse: collapse; border-bottom: 3px solid #0B1A33; margin-bottom: 12px; }
 .page-header td { padding: 0 0 5px 0; vertical-align: middle; }
 .brand { font-size: 16pt; font-weight: bold; color: #002060; }
-.hdr-right { text-align: right; font-style: italic; font-size: 8pt; color: #002060; line-height: 1.6; }
+.hdr-right { text-align: right; vertical-align: bottom !important; font-style: italic; font-size: 9pt; color: #000; }
 h1 { font-size: 13pt; color: #002060; margin: 4px 0 2px 0; }
 h2 { font-size: 12pt; color: #002060; margin: 14px 0 6px 0; }
 p { margin: 0 0 7px 0; }
-ul { margin: 3px 0 10px 0; padding-left: 22px; }
-li { margin-bottom: 3px; }
-.re-line { font-weight: bold; margin: 8px 0; }
+ul { margin: 6px 0 10px 0; padding-left: 0.55in; list-style-type: disc; }
+ul.sub { margin: 3px 0 3px 0; padding-left: 0.45in; list-style-type: circle; }
+li { margin-bottom: 4px; }
+.re-line { font-weight: bold; margin: 0 0 10px 0; }
 td.cap { text-align: right; font-size: 8pt; font-style: italic; color: #555;
   border-bottom: none; padding-top: 4px; white-space: nowrap; }
 table.data { border-collapse: collapse; font-size: 9pt; white-space: nowrap; }
@@ -153,9 +154,7 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     district = cfg.pid_name or "Texas Public Improvement District"
     developer = cfg.developer or "[Developer]"
     today = _long(cfg.analysis_date or date.today())
-    addressee_html = "<br>".join([developer,
-                                  cfg.developer_address or "[Address]",
-                                  cfg.developer_city_state_zip or "[City/State/Zip]"])
+    addressee_html = "<br>".join(x for x in [developer, cfg.developer_address, cfg.developer_city_state_zip] if x)
     salutation = cfg.developer_contact or developer
     series = bm.series
 
@@ -175,8 +174,8 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     abs_rows = "".join(
         f"<tr style='background:{'#F2F2F2' if i % 2 else '#FFFFFF'}'>"
         f"<td style='text-align:center;padding:0 8px'>{y}</td>"
-        f"<td style='text-align:right;padding:0 8px'>{closings.get(y, 0):,}</td>"
-        f"<td style='text-align:right;padding:0 8px'>{deliveries.get(y, 0):,}</td></tr>"
+        f"<td style='text-align:right;padding:0 8px'>{deliveries.get(y, 0):,}</td>"
+        f"<td style='text-align:right;padding:0 8px'>{closings.get(y, 0):,}</td></tr>"
         for i, y in enumerate(years))
 
     # ── Assumption bullets ─────────────────────────────────────────────────
@@ -199,81 +198,85 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     rate_src = ("set at the room remaining under the city&rsquo;s maximum total tax rate"
                 if cfg.pid_rate_method.lower().startswith("overlap") else "provided for the analysis")
 
-    a = []
-    a.append(f"Estimated total costs of public improvements of {_money(costs)}"
-             + (f" ({_join([f'{_money(ph.improvement_costs)} for {ph.name}' for ph in cfg.phases])})"
-                if len(cfg.phases) > 1 else "") + ".")
-    a.append(f"{total_lots:,} lots delivered in {len(cfg.phases)} improvement area"
-             f"{'s' if len(cfg.phases) > 1 else ''}: {phase_txt}. Each improvement area is assessed and "
-             f"financed by its own series of bonds when its lots are delivered.")
+    def _li(text, subs=()):
+        sub = "".join(f"<li>{x}</li>" for x in subs if x)
+        return f"<li>{text}" + (f"<ul class='sub'>{sub}</ul>" if sub else "") + "</li>"
+
+    b = []
+    b.append(_li(f"Estimated total costs of public improvements of {_money(costs)}",
+                 [f"{_money(ph.improvement_costs)} for {ph.name}" for ph in cfg.phases] if len(cfg.phases) > 1 else []))
+    b.append(_li(f"{total_lots:,} lots delivered in {len(cfg.phases)} improvement area{'s' if len(cfg.phases) > 1 else ''}",
+                 [_area_txt(ph) for ph in sorted(cfg.phases, key=lambda p: p.lot_delivery)]))
     combined = [s.phase for s in bm.series if len(s.phase.member_names) > 1]
     if combined:
-        a.append("Improvement areas whose bonds close in the same year are financed by one series: "
-                 + _join([f"{' and '.join(ph.member_names)} ({ph.bond_delivery:%B %Y})" for ph in combined]) + ".")
-    a.append(f"Average selling prices of {asp_txt}; as-developed lot values of {lot_txt}.")
-    a.append(f"Home closings begin {cfg.months_lot_to_close} months after lot delivery at {pace_txt}"
-             + (f" &mdash; the developer&rsquo;s pace reduced to {cfg.absorption_pace_factor:.0%} as a stress case"
-                if abs(cfg.absorption_pace_factor - 1) > 1e-9 else "") + ".")
-    a.append("We have not assumed inflation or additional assessed valuation growth."
-             if not cfg.inflation_asp else
-             f"Home prices escalate at {cfg.inflation_asp:.1%} annually beginning in {cfg.inflation_start}.")
-    a.append((f"Homeowners pay an equivalent tax rate of <strong>${net_rate:.4f}</strong> per $100 of value ({rate_src}), "
-              f"and the city&rsquo;s TIRZ contributes a further ${tirz:.4f} per $100 from its tax increment, so each "
-              f"lot&rsquo;s annual installment and the bond sizing are based on a combined rate of "
-              f"<strong>${etr:.4f}</strong> (average selling price &divide; 100 &times; the rate)" if tirz else
-              f"An equivalent tax rate of <strong>${etr:.4f}</strong> per $100 of value ({rate_src}) sets each lot&rsquo;s "
-              f"annual installment at its average selling price &divide; 100 &times; the rate")
-             + f". With overlapping taxes of ${ovl:.4f}, the homeowner&rsquo;s total tax rate is ${total_rate:.4f} per $100, "
-             + (f"within the ${cfg.max_total_tax_rate:.4f} maximum." if within else
-                f"<strong>above</strong> the ${cfg.max_total_tax_rate:.4f} maximum &mdash; the net PID rate would need "
-                f"to come down to ${max(0.0, cfg.max_total_tax_rate - ovl):.4f}."))
-    a.append(f"An interest rate of {cfg.bond_rate:.2%} is assumed on the bonds; assessments also carry "
-             f"{cfg.additional_interest:.2%} of additional interest under &sect;&nbsp;372.018 of the PID Act, which funds "
-             f"the Delinquency and Prepayment Reserve (about {cfg.bond_rate + cfg.additional_interest:.2%} all-in, "
-             f"before administrative costs)"
-             + (f"; assessments are sized at a further {cfg.rate_add:.2%} cushion" if cfg.rate_add else "") + ".")
+        b.append(_li("Improvement areas whose bonds close in the same year are financed by one bond issuance",
+                     [f"{' and '.join(ph.member_names)} ({ph.bond_delivery:%B %Y})" for ph in combined]))
+    b.append(_li(f"The analysis assumes a {cfg.months_lot_to_close}-month build time from lot delivery to home completion"))
+    agg = sum(p.absorption_per_month for p in used) * cfg.absorption_pace_factor
+    b.append(_li(f"Aggregate projected {agg:g} homes per month absorption"
+                 + (" as provided" if abs(cfg.absorption_pace_factor - 1) < 1e-9 else
+                    f" ({cfg.absorption_pace_factor:.0%} of the Developer&rsquo;s pace as a stress case)"),
+                 [f"{p.name} &ndash; {p.absorption_per_month * cfg.absorption_pace_factor:g} homes per month "
+                  f"({_money(p.avg_selling_price)})" for p in used]))
+    ratios = {round(p.lot_value / p.avg_selling_price, 4) for p in used if p.avg_selling_price}
+    if len(ratios) == 1 and used:
+        b.append(_li(f"Lot values are estimated at {next(iter(ratios)):.0%} of the average selling price"))
+    else:
+        b.append(_li(f"Lot values are estimated at {lot_txt}"))
+    if tirz:
+        b.append(_li(f"The analysis assumes an equivalent tax rate of <strong>${net_rate:.4f}</strong> per $100 of assessed "
+                     f"valuation paid by homeowners ({rate_src}), plus a TIRZ rate of ${tirz:.4f} from the city&rsquo;s tax "
+                     f"increment; the annual installments and bonds are sized on the combined <strong>${etr:.4f}</strong>"))
+    else:
+        b.append(_li(f"The analysis assumes an equivalent tax rate of <strong>${etr:.4f}</strong> per $100 of assessed "
+                     f"valuation ({rate_src}); each lot&rsquo;s annual installment is its average selling price "
+                     f"&divide; 100 &times; the rate"))
+    b.append(_li(f"With overlapping taxes of ${ovl:.4f}, the homeowner&rsquo;s total tax rate is ${total_rate:.4f} per $100, "
+                 + (f"within the ${cfg.max_total_tax_rate:.4f} maximum" if within else
+                    f"<strong>above</strong> the ${cfg.max_total_tax_rate:.4f} maximum (the PID rate would need to come "
+                    f"down to ${max(0.0, cfg.max_total_tax_rate - ovl):.4f})")))
     if cfg.tax_collection < 1 or abs(cfg.dsc_factor - 1) > 1e-9:
-        a.append(f"Installments are billed at the full rate; the bonds are sized to net revenue &mdash; the "
-                 f"installment&rsquo;s principal and interest &times; a {cfg.tax_collection:.0%} collection rate"
-                 + (f", at {cfg.dsc_factor:.2f}x debt service coverage" if abs(cfg.dsc_factor - 1) > 1e-9 else "")
-                 + ".")
+      b.append(_li(f"A {cfg.tax_collection:.0%} tax collection rate is assumed; the bonds are sized to net revenue "
+                 f"(installment principal and interest &times; {cfg.tax_collection:.0%})"
+                 + (f" at {cfg.dsc_factor:.2f}x debt service coverage" if abs(cfg.dsc_factor - 1) > 1e-9 else "")))
+    b.append(_li("We have <u>not</u> assumed inflation or additional assessed valuation growth"
+                 if not cfg.inflation_asp else
+                 f"A {cfg.inflation_asp:.1%} annual home price appreciation rate is assumed beginning January {cfg.inflation_start}"))
+    b.append(_li(f"Bonds are assumed to have a {cfg.final_mat_yrs}-year final maturity with principal on "
+                 f"{date(2000, cfg.prin_maturity, 1):%B}&nbsp;1 and interest on {date(2000, cfg.int_maturity, 1):%B}&nbsp;1 and "
+                 f"{date(2000, cfg.prin_maturity, 1):%B}&nbsp;1, callable at par after {cfg.first_par_call_yrs} years"))
+    b.append(_li(f"An interest rate of {cfg.bond_rate:.2%} has been assumed, plus {cfg.additional_interest:.2%} additional "
+                 f"interest under &sect;&nbsp;372.018 of the PID Act funding the Delinquency and Prepayment Reserve"
+                 + (f"; assessments are sized at a further {cfg.rate_add:.2%} cushion" if cfg.rate_add else "")))
     capi_over = [ph for ph in cfg.phases if ph.capi_months is not None and ph.capi_months != cfg.capi_period]
-    a.append((f"Capitalized interest of up to {cfg.capi_period} months from each delivery"
-              if cfg.capi_period else "No capitalized interest")
-             + (f" ({_join([f'{ph.capi_months} months for {ph.name}' for ph in capi_over])})" if capi_over else "")
-             + (", pared back so it funds only interest due before the first annual installment, which then "
-                "covers debt service 1.00x (" + _join([f"{bm.capi_months(s):.0f} months for the {s.series_label} Bonds"
-                                                       for s in bm.series]) + ")" if cfg.capi_period or capi_over else "")
-             + ".")
-    a.append(f"The bonds are issued with a {cfg.final_mat_yrs}-year final maturity, principal on "
-             f"{date(2000, cfg.prin_maturity, 1):%B}&nbsp;1 and interest on {date(2000, cfg.int_maturity, 1):%B}&nbsp;1 "
-             f"and {date(2000, cfg.prin_maturity, 1):%B}&nbsp;1, callable at par after {cfg.first_par_call_yrs} years.")
+    if cfg.capi_period or capi_over:
+        b.append(_li(f"Capitalized interest (up to {cfg.capi_period} months"
+                     + (f"; {_join([f'{ph.capi_months} months for {ph.name}' for ph in capi_over])}" if capi_over else "")
+                     + ") is included only where needed to cover debt service before the first annual installment",
+                     [f"The {s.series_label} Bonds assume {bm.capi_months(s):.0f} months of CAPI" for s in bm.series]))
+    else:
+        b.append(_li("No capitalized interest is assumed"))
     admin = [f"{_money(cfg.admin_fee_fixed_lot) if cfg.admin_fee_fixed_lot >= 100 else f'${cfg.admin_fee_fixed_lot:,.2f}'} per lot"
              if cfg.admin_fee_fixed_lot else "",
              f"{_money(cfg.admin_fee_fixed_series)} per series" if cfg.admin_fee_fixed_series else ""]
     if any(admin):
-        a.append(f"Annual collection and administrative costs of {_join(admin)} (inflating {cfg.admin_escalator:.0%} per "
-                 f"year), collected within the annual installment.")
+        b.append(_li(f"Annual collection and maintenance fees of {_join(admin)} (inflating at {cfg.admin_escalator:.0%} per year)"))
     fees = [f"a debt service reserve fund of {_reserve_text(cfg.reserve_method)}",
             f"a {cfg.dp_reserve_deposit:.2%} Delinquency and Prepayment Reserve deposit" if cfg.dp_reserve_deposit else "",
             f"a {cfg.admin_fee:.2%} administrative fund deposit" if cfg.admin_fee else "",
             f"a {cfg.city_fee:.2%} city development fee" if cfg.city_fee else "",
             f"underwriter&rsquo;s discount of {cfg.uwd_fee:.2%}",
             f"costs of issuance of {cfg.coi_fee:.2%} of par"]
-    a.append(f"Bond proceeds fund {_join(fees)}.")
+    b.append(_li(f"Bond proceeds fund {_join(fees)}"))
     limits = ["the assessments the lots can support",
               "the par required to fund that area&rsquo;s improvement costs"
               if cfg.size_to_costs.lower().startswith("y") else "",
               f"the par allowed by a {cfg.min_vtl:g}:1 value-to-lien" if cfg.size_to_vtl.lower().startswith("y") else ""]
     undeliv = ("" if abs(cfg.undelivered_lot_value_pct - 1) < 1e-9 else
-               f", and lots not yet delivered at {cfg.undelivered_lot_value_pct:.0%} of lot value")
-    a.append(f"Each series is sized to the lesser of {_join(limits)}. Value-to-lien is measured at bond delivery "
-             f"(closed homes at sales price, remaining lots at lot value{undeliv}) against a {cfg.min_vtl:g}:1 "
-             f"minimum.")
-    a.append("Annual installments are billed with property taxes around October&nbsp;1 and become delinquent after "
-             "January&nbsp;31, so each year&rsquo;s collections are in hand before the March&nbsp;1 and "
-             "September&nbsp;1 payments.")
-    assumptions_html = "".join(f"<li>{x}</li>" for x in a)
+               f", lots not yet delivered at {cfg.undelivered_lot_value_pct:.0%} of lot value")
+    b.append(_li(f"Each bond issuance is sized to the lesser of {_join(limits)}; a minimum {cfg.min_vtl:g}:1 value-to-lien "
+                 f"is measured at bond delivery (closed homes at sales price, remaining lots at lot value{undeliv})"))
+    assumptions_html = "".join(b)
 
     # ── Results table (Texas PID memo columns) ─────────────────────────────
     las = [(la, s.phase.lots[p]) for s in series for p, la in s.lot_assessments.items()]
@@ -385,13 +388,13 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
 
     # ── Header / assembly ──────────────────────────────────────────────────
     logo_uri = _logo_data_uri()
-    brand_cell = (f'<img src="{logo_uri}" alt="Tierra Financial Advisors" width="60" height="45" '
-                  f'style="width:60px;height:45px;vertical-align:middle">' if logo_uri
+    brand_cell = (f'<img src="{logo_uri}" alt="Tierra Financial Advisors" width="100" height="75" '
+                  f'style="width:100px;height:75px;vertical-align:bottom">' if logo_uri
                   else '<span class="brand">Tierra Financial Advisors</span>')
     title = cfg.analysis_type or "PID Analysis"
     header_html = (f'<table class="page-header"><tr><td>{brand_cell}</td>'
                    f'<td class="hdr-right">{title} &ndash; {district}</td></tr></table>')
-    info = (f" on {_long(cfg.dev_info_date)}" if cfg.dev_info_date else "")
+    info = (f" as of {_md(cfg.dev_info_date)}" if cfg.dev_info_date else "")
     city = cfg.city or "the City"
     if re.match(r"(?i)^(city|town|village) of ", city):
         city = "the " + city
@@ -407,30 +410,23 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
 
 {header_html}
 
-<div class="doc-title" style="text-align:center;margin:4px 0 18px 0;line-height:1.3;">
-  <div style="font-size:10.5pt;color:#555;">{today}</div>
-  <div style="font-size:18pt;font-weight:bold;color:#1F4E79;">{title}</div>
-  <div style="font-size:13pt;font-weight:bold;">{district}</div>
-  <div style="font-size:11pt;">{total_lots:,} Lots &middot; {cfg.county} County, Texas</div>
-  <div style="font-size:11pt;font-weight:bold;color:#1F4E79;">Tierra Financial Advisors</div>
-</div>
-<p>{addressee_html}</p>
-<p>Dear {salutation},</p>
-<p class="re-line">RE: {district} &ndash; {title}</p>
+<p style="margin:0 0 10px 0">{today}</p>
+<p style="margin:0 0 10px 0">{addressee_html}</p>
+<p class="re-line">RE:&nbsp;&nbsp;{district} &ndash; {title}</p>
+<p>{salutation},</p>
 
 <table class="data" style="width:2.1in; {_FLOAT_TBL}">
-  <tr><th>Year</th><th>Homes</th><th>Lots</th></tr>
+  <tr><th>Year</th><th>Lots</th><th>Homes</th></tr>
   {abs_rows}
-  <tr class="total"><td class="c">Total</td><td>{total_homes:,}</td><td>{total_lots:,}</td></tr>
-  <tr><td class="cap" colspan="3">WASP &asymp; {_money(wasp)} · Peak Taxable Value &asymp; {_money(peak_av)}</td></tr>
+  <tr class="total"><td class="c">Total</td><td>{total_lots:,}</td><td>{total_homes:,}</td></tr>
+  <tr><td class="cap" colspan="3">WASP {_money(wasp)}</td></tr>
+  <tr><td class="cap" colspan="3" style="padding-top:0">Total Est. Residential Value {_money(peak_av)}</td></tr>
 </table>
 
-<p>We have prepared the attached analysis of the estimated reimbursement capacity of {district} (the
-&ldquo;District&rdquo;), based on information provided by {developer} (the &ldquo;Developer&rdquo;){info}. The
-analysis sizes special assessment revenue bonds issued by {city} under the Public Improvement District
-Assessment Act, Chapter&nbsp;372, Subchapter&nbsp;A, Texas Local Government Code (the &ldquo;PID Act&rdquo;), secured
-solely by the assessments levied on the lots in each improvement area. The following is a summary of the
-assumptions used in the analysis:</p>
+<p>We have prepared the attached {title} for {district} (the &ldquo;District&rdquo;) as requested by {developer}
+(the &ldquo;Developer&rdquo;). The analysis is based on information provided by {developer}{info}, and sizes
+special assessment revenue bonds issued by {city} under Chapter&nbsp;372 of the Texas Local Government Code
+(the &ldquo;PID Act&rdquo;). The following is a summary of the assumptions used in the analysis:</p>
 
 <ul>{assumptions_html}</ul>
 <div style="clear:both;"></div>
@@ -461,7 +457,7 @@ discount and costs of issuance.</p>
 <p style="margin-top:12px">Many factors could influence the potential net proceeds back to the Developer, including
 city development fees, final bond pricing, appraised values, the city&rsquo;s PID policy and variations to the
 assumptions above. Please call us if you have any questions or if we can be of any further assistance.</p>
-<div class="sig">Sincerely,<br><br>Evan Kist, CFA&nbsp;&nbsp;|&nbsp;&nbsp;Tierra Financial Advisors<br>
+<div class="sig">Sincerely,<br><br><strong>Evan Kist, CFA</strong><br>
 M: 817-357-9192&nbsp;&nbsp;E: edkist@tierrafa.com</div>
 
 <div class="disclaimer">Preliminary and subject to change. This analysis is based on developer-provided
