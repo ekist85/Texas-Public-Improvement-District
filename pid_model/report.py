@@ -190,7 +190,9 @@ def _summary(ws, cfg: ModelConfig, bm: BondModel, dev: DevelopmentProjection):
                                f" = {cfg.bond_rate + cfg.additional_interest:.2%} all-in"
                                + (f"; sized with {cfg.rate_add:.2%} haircut" if cfg.rate_add else "")),
         ("Final maturity", f"{cfg.final_mat_yrs} years; principal {date(2000, cfg.prin_maturity, 1):%B} 1"),
-        ("Capitalized interest", f"{cfg.capi_period} months from each delivery"),
+        ("Capitalized interest", f"Up to {cfg.capi_period} months from each delivery, pared to interest due "
+                                 f"before the first installment year (" + "; ".join(
+                                     f"{s.series_label} {bm.capi_months(s):.0f} mo" for s in bm.series) + ")"),
         ("Administrative expenses", f"${cfg.admin_fee_fixed_lot:,.2f} per lot, inflating "
                                     f"{cfg.admin_escalator:.0%} per year"),
         ("Fees", f"UWD {cfg.uwd_fee:.2%}; COI {cfg.coi_fee:.2%}; Admin Fund {cfg.admin_fee:.2%}; "

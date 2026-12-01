@@ -238,9 +238,12 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
                  + (f", at {cfg.dsc_factor:.2f}x debt service coverage" if abs(cfg.dsc_factor - 1) > 1e-9 else "")
                  + ".")
     capi_over = [ph for ph in cfg.phases if ph.capi_months is not None and ph.capi_months != cfg.capi_period]
-    a.append((f"{cfg.capi_period} months of capitalized interest from each delivery"
+    a.append((f"Capitalized interest of up to {cfg.capi_period} months from each delivery"
               if cfg.capi_period else "No capitalized interest")
              + (f" ({_join([f'{ph.capi_months} months for {ph.name}' for ph in capi_over])})" if capi_over else "")
+             + (", pared back so it funds only interest due before the first annual installment, which then "
+                "covers debt service 1.00x (" + _join([f"{bm.capi_months(s):.0f} months for the {s.series_label} Bonds"
+                                                       for s in bm.series]) + ")" if cfg.capi_period or capi_over else "")
              + ".")
     a.append(f"The bonds are issued with a {cfg.final_mat_yrs}-year final maturity, principal on "
              f"{date(2000, cfg.prin_maturity, 1):%B}&nbsp;1 and interest on {date(2000, cfg.int_maturity, 1):%B}&nbsp;1 "

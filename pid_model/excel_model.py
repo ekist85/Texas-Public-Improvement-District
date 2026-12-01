@@ -80,7 +80,7 @@ INFL = "(1+INFLATION_ASP)^MAX(0,{y}-INFLATION_START+1)"
 
 # ── Series sheet cell map ─────────────────────────────────────────────────────
 R_NUM, R_AREA, R_ACTIVE, R_LABEL, R_LOTDEL, R_BONDDEL, R_COSTS, R_CAPIM, R_CAPIEND = range(6, 15)
-R_FP, R_FINAL, R_N, R_RS, R_K, R_LASTCAPI, R_FPX, R_FINX = range(15, 23)
+R_FP, R_FINAL, R_N, R_RS, R_K, R_LASTCAPI, R_FPX, R_FINX, R_CAPIEFF = range(15, 24)
 P_HDR = 25
 P_NAME, P_LOTS, P_ASP, P_LOTVAL, P_GROSS, P_SHARE, P_ADMIN1, P_CAP, P_CAPTOT, P_ASSESS, \
     P_HOMES, P_VALUE, P_INST1, P_ETR, P_DELIV = range(26, 41)
@@ -281,7 +281,7 @@ def _series(ws, k: int):
         (R_BONDDEL, "Bond Delivery (Dated Date)", f'=IF(C{R_AREA}="",DATE(2000,9,1),{SM}!$C${SM_S0 + k - 1})',
          _FMT_DATE),
         (R_COSTS, "Improvement Costs", f"=N({SM}!$D${SM_S0 + k - 1})", _FMT_DOLLAR),
-        (R_CAPIM, "Capitalized Interest (months)", f"={SM}!$E${SM_S0 + k - 1}", "0"),
+        (R_CAPIM, "Capitalized Interest (months, input)", f"={SM}!$E${SM_S0 + k - 1}", "0"),
         (R_CAPIEND, "Capitalized Interest End", f"=EDATE(C{R_BONDDEL},C{R_CAPIM})", _FMT_DATE),
         (R_FP, "First Principal (Bond Year)",
          f"=YEAR(C{R_CAPIEND})+IF(DATE(YEAR(C{R_CAPIEND}),PRIN_MATURITY,1)<=C{R_CAPIEND},1,0)", "0"),
@@ -290,12 +290,15 @@ def _series(ws, k: int):
         (R_RS, "Sizing Rate (coupon + add'l interest + haircut)",
          "=BONDRATE+ADDITIONAL_INTEREST+RATE_ADD", _FMT_PCT),
         (R_K, "Revenue Factor (collection % / DSC)", "=TAX_COLLECTION_PRC/DSC_FACTOR", "0.0000"),
-        (R_LASTCAPI, "Last Capitalized Interest Date",
-         "=MAX(C{bd},{terms})".format(bd=R_BONDDEL, terms=",".join(
+        (R_LASTCAPI, "Last Capitalized Interest Date (pared to first installment year)",
+         "=MIN(MAX(C{bd},DATE(C{fp}-1,PRIN_MATURITY,1)),MAX(C{bd},{terms}))".format(
+             bd=R_BONDDEL, fp=R_FP, terms=",".join(
              f"IF(DATE(YEAR(C{R_CAPIEND}){d},{m},1)<=C{R_CAPIEND},DATE(YEAR(C{R_CAPIEND}){d},{m},1),0)"
              for d in ("", "-1") for m in ("PRIN_MATURITY", "INT_MATURITY"))), _FMT_DATE),
         (R_FPX, "First Bond Year (active only)", f"=IF(C{R_ACTIVE}=1,C{R_FP},9999)", "0"),
         (R_FINX, "Final Bond Year (active only)", f"=IF(C{R_ACTIVE}=1,C{R_FINAL},0)", "0"),
+        (R_CAPIEFF, "Capitalized Interest Funded (months, pared to 1.00x)",
+         f"=DAYS360(C{R_BONDDEL},C{R_LASTCAPI})/30", "0.0"),
     ]
     for r, lab, f, fmt in rows:
         _label(ws, r, lab)
@@ -381,7 +384,7 @@ def _series(ws, k: int):
         (Z_SCALE, "Assessment Levied / Capacity", f"=IF($K${P_CAPTOT}=0,0,C{Z_PAR}/$K${P_CAPTOT})", "0.0000"),
         (Z_VTL, "Value-to-Lien at Delivery", f"=IF(C{Z_PAR}=0,0,C{Z_VALUE}/C{Z_PAR})", _FMT_X),
         (Z_URES, "Reserve Fund as % of Par (unit schedule)", f"=IF($K${P_CAPTOT}=0,0,{res_unit})", _FMT_PCT),
-        (Z_UCAPI, "Capitalized Interest as % of Par",
+        (Z_UCAPI, "Capitalized Interest as % of Par (pared)",
          f"=IF(C{R_LASTCAPI}>C{R_BONDDEL},BONDRATE*DAYS360(C{R_BONDDEL},C{R_LASTCAPI})/360,0)", _FMT_PCT),
     ]
     for r, lab, f, fmt in zrows:
@@ -1035,7 +1038,8 @@ def _summary(ws):
                                '&" additional interest = "&TEXT(BONDRATE+ADDITIONAL_INTEREST,"0.00%")&" all-in"'
                                '&IF(RATE_ADD>0,"; sized with "&TEXT(RATE_ADD,"0.00%")&" haircut","")'),
         ("Final maturity", '=FINAL_MAT_YRS&" years; principal "&TEXT(DATE(2000,PRIN_MATURITY,1),"mmmm")&" 1"'),
-        ("Capitalized interest", '=CAPI_PERIOD&" months from each delivery (unless overridden by series)"'),
+        ("Capitalized interest", '="Up to "&CAPI_PERIOD&" months from each delivery (unless overridden by series), '
+                                 'pared to interest due before the first installment year (1.00x coverage)"'),
         ("Administrative expenses", '="$"&TEXT(ADMIN_FEE_FIXED_LOT,"#,##0.00")&" per lot + $"&'
                                     'TEXT(ADMIN_FEE_FIXED_SERIES,"#,##0")&" per series, inflating "&'
                                     'TEXT(ADMIN_ESCALATOR,"0%")&" per year"'),

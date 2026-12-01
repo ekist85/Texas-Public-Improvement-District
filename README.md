@@ -65,7 +65,9 @@ one delivery date per area) still load — each area is treated as a single deli
    needed to fund the improvement costs (optional), and value ÷ minimum VTL (optional). Assessments are
    levied at par ÷ collection % (equal to par at 100% collection).
 4. **Debt service**: March 1 / September 1 interest, September 1 principal matched to the
-   assessment amortization; capitalized interest through the CAPI period.
+   assessment amortization. **Capitalized interest** starts from the CAPI period input and is pared back
+   so it funds only interest due before the first installment bond year; the first installment then
+   covers that year's debt service 1.00x (e.g. a June 1 delivery with 12 months input funds 3 months).
 5. **Sources & uses**: Project Fund (developer reimbursement) is the residual after the reserve fund,
    D&P reserve, CAPI, administrative fund, city fee, underwriter's discount and costs of issuance.
 6. **Lot deliveries** drive the development: each delivery's lots open for closings MONTHS_LOT_TO_CLOSE

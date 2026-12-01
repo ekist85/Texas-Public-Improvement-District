@@ -162,13 +162,14 @@ class BondModel:
             assigned += prin[y]
         prin[years[-1]] = s.par - assigned
 
-        # Semiannual debt service
+        # Semiannual debt service; CAPI only through the pared last CAPI date
+        last_capi = self._last_capi_date(s)
         s.ds, bal, prev = [], s.par, s.delivery
         for d in self._schedule_dates(s):
             frac = days360(prev, d) / 360
             interest = bal * cfg.bond_rate * frac
             p = prin.get(d.year, 0.0) if d.month == cfg.prin_maturity else 0.0
-            capi = interest if d <= s.capi_end else 0.0
+            capi = interest if d <= last_capi else 0.0
             bal -= p
             s.ds.append(DSRow(d, p, cfg.bond_rate, interest, capi, max(0.0, bal)))
             prev = d
@@ -237,10 +238,20 @@ class BondModel:
                 + cfg.uwd_fee + cfg.coi_fee)
 
     def _last_capi_date(self, s: Series) -> date:
+        """Last interest date paid from CAPI.  Starts from the CAPI_PERIOD input, then is pared
+        back so CAPI stops where installment revenue starts: the first annual installment pays the
+        whole first installment bond year (net revenue = debt service, 1.00x), so CAPI funds only
+        interest dated before that bond year (on or before September 1 of the prior year)."""
         cfg = self.cfg
         y = s.capi_end.year
         cands = [date(yy, m, 1) for yy in (y, y - 1) for m in (cfg.prin_maturity, cfg.int_maturity)]
-        return max([s.delivery] + [d for d in cands if d <= s.capi_end])
+        input_last = max([s.delivery] + [d for d in cands if d <= s.capi_end])
+        first_inst_start = max(s.delivery, date(s.first_prin_year - 1, cfg.prin_maturity, 1))
+        return min(input_last, first_inst_start)
+
+    def capi_months(self, s: Series) -> float:
+        """Months of capitalized interest actually funded (after paring)."""
+        return days360(s.delivery, self._last_capi_date(s)) / 30
 
     def _try_par(self, s: Series, par: float) -> SourcesUses:
         s.par = par
