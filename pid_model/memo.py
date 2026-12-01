@@ -75,7 +75,7 @@ table.data tr.total td { background: #BDD7EE; font-weight: bold; color: #002060;
 table.data tr.sub td { background: #EBF3FB; font-style: italic; }
 .note { font-size: 8pt; font-style: italic; color: #555; }
 .sig { margin-top: 18px; }
-.disclaimer { font-size: 8pt; color: #777; margin-top: 16px; border-top: 1px solid #ccc; padding-top: 6px; }
+.disclaimer { font-size: 11pt; color: #000; margin-top: 18px; text-align: justify; }
 """
 
 
@@ -401,6 +401,8 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     city = cfg.city or "the City"
     if re.match(r"(?i)^(city|town|village) of ", city):
         city = "the " + city
+    city_uc = (city if city.lower().startswith("the ") else "the " + city).upper()
+    dev_uc = developer.upper()
 
     html = f"""<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>{title} — {district}</title><style>{_CSS}</style></head><body>
@@ -459,12 +461,13 @@ discount and costs of issuance.</p>
 
 <p style="margin-top:12px">Many factors could influence the potential net proceeds back to the Developer, including
 city development fees, final bond pricing, appraised values, the city&rsquo;s PID policy and variations to the
-assumptions above. Please call us if you have any questions or if we can be of any further assistance.</p>
+assumptions above.</p>
+<p>Please call us with any questions or comments regarding the analysis.</p>
 <p class="sig">Sincerely,</p>
-<table style="width:100%;border-collapse:collapse;margin-top:18px">
+<table style="width:100%;border-collapse:collapse;margin-top:4px">
   <tr>
     <td style="width:50%;vertical-align:top;padding:0;line-height:1.4">
-      <strong>Evan Kist, CFA</strong><br>M: 817-357-9192<br>
+      <strong>Evan Kist, CFA</strong><br>O: 817-390-8372<br>
       E: <a href="mailto:edkist@tierrafa.com">edkist@tierrafa.com</a></td>
     <td style="width:50%;vertical-align:top;padding:0;line-height:1.4">
       <strong>Amanda Salome</strong><br>O: 512-230-7196<br>
@@ -472,8 +475,12 @@ assumptions above. Please call us if you have any questions or if we can be of a
   </tr>
 </table>
 
-<div class="disclaimer">Preliminary and subject to change. This analysis is based on developer-provided
-assumptions and is for discussion purposes only; it is not a recommendation or an offer to sell securities.</div>
+<p class="disclaimer">DISCLAIMER: TIERRA FINANCIAL ADVISORS HAS NOT BEEN ENGAGED BY AND DOES NOT SERVE AS MUNICIPAL
+ADVISOR TO {city_uc}. THIS PID ANALYSIS IS FOR THE EXCLUSIVE REVIEW OF {dev_uc}, WHICH IS NOT A MUNICIPAL ENTITY. THIS
+ANALYSIS IS NOT TO BE SHARED WITH ANY MUNICIPAL ENTITIES, INCLUDING {city_uc}, OR OTHER MUNICIPAL ADVISORS, INCLUDING THE
+MUNICIPAL ADVISOR TO {city_uc}. TIERRA HAS PROVIDED THIS ANALYSIS BASED ON THE OVERALL ASSUMPTIONS PROVIDED AND HAS NOT
+BEEN PRIVY TO NEGOTIATIONS ON PID ASSESSMENT RATE, VALUE: LIEN RATIOS IN THE CURRENT PID MARKET OR OTHER FACTORS THAT CAN
+ONLY BE KNOWN TO {city_uc} AND ITS MUNICIPAL ADVISOR.</p>
 
 </div>
 </body></html>"""
