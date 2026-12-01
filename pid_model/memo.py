@@ -67,7 +67,7 @@ li { margin-bottom: 4px; }
 td.cap { text-align: right; font-size: 8pt; font-style: italic; color: #555;
   border-bottom: none; padding-top: 4px; white-space: nowrap; }
 table.data { border-collapse: collapse; font-size: 9pt; white-space: nowrap; }
-table.data th { background: #002060; color: #fff; padding: 4px 14px; text-align: center; font-weight: bold; }
+table.data th { background: #002060; color: #fff; padding: 4px 10px; white-space: normal; text-align: center; font-weight: bold; }
 table.data td { padding: 3px 14px; border-bottom: 1px solid #d9d9d9; text-align: right; }
 table.data td.c { text-align: center; }
 table.data td.l { text-align: left; }
@@ -285,15 +285,18 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     avg_assess = sum(la.assessment * n for la, n in las) / n_lots
     net = bm.total_project_fund
     series_label = _join([s.series_label for s in series])
-    tirz_cap = (f" &middot; net of the ${tirz:.4f} TIRZ credit, homeowners pay ${net_rate:.4f} "
-                f"(avg. {_money(avg_gross - wasp / 100 * tirz)} a year)" if tirz else "")
+    home_avg = avg_gross - wasp / 100 * tirz
+    ho_th = "<th>Homeowner Pays (net of TIRZ)</th>" if tirz else ""
+    ho_td = f'<td class="c">${net_rate:.4f} &middot; {_money(home_avg)} per year</td>' if tirz else ""
+    ncol = 5 if tirz else 4
+    etr_th = "Effective Tax Rate (incl. TIRZ)" if tirz else "Effective Tax Rate"
     results_tbl = f"""
 <table class="data" style="width:7.4in">
-  <tr><th>Effective Tax Rate</th><th>Avg. Gross Annual Assessment</th>
+  <tr><th>{etr_th}</th><th>Avg. Gross Annual Assessment</th>{ho_th}
       <th>Avg. Est. Total Assessment Per Lot</th><th>Est. Net Proceeds to Developer</th></tr>
-  <tr><td class="c">${etr:.4f}</td><td class="c">{_money(avg_gross)}</td>
+  <tr><td class="c">${etr:.4f}</td><td class="c">{_money(avg_gross)}</td>{ho_td}
       <td class="c">{_money(avg_assess)}</td><td class="c">{_money(net)}</td></tr>
-  <tr class="sub"><td class="c" colspan="4">{series_label}{tirz_cap}</td></tr>
+  <tr class="sub"><td class="c" colspan="{ncol}">A {series_label} bond financing {'has' if len(series) == 1 else 'have'} been assumed.</td></tr>
 </table>"""
 
     # ── Financing table ────────────────────────────────────────────────────
