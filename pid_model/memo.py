@@ -206,6 +206,10 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     a.append(f"{total_lots:,} lots delivered in {len(cfg.phases)} improvement area"
              f"{'s' if len(cfg.phases) > 1 else ''}: {phase_txt}. Each improvement area is assessed and "
              f"financed by its own series of bonds when its lots are delivered.")
+    combined = [s.phase for s in bm.series if len(s.phase.member_names) > 1]
+    if combined:
+        a.append("Improvement areas whose bonds close in the same year are financed by one series: "
+                 + _join([f"{' and '.join(ph.member_names)} ({ph.bond_delivery:%B %Y})" for ph in combined]) + ".")
     a.append(f"Average selling prices of {asp_txt}; as-developed lot values of {lot_txt}.")
     a.append(f"Home closings begin {cfg.months_lot_to_close} months after lot delivery at {pace_txt}"
              + (f" &mdash; the developer&rsquo;s pace reduced to {cfg.absorption_pace_factor:.0%} as a stress case"

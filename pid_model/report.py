@@ -24,7 +24,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter as CL
 
-from .bonds import BondModel
+from .bonds import REVENUE_COLUMNS, BondModel, revenue_table
 from .config import ModelConfig
 from .development import DevelopmentProjection
 
@@ -697,11 +697,63 @@ def _homeowner(ws, cfg: ModelConfig, bm: BondModel):
     ws.freeze_panes = "C6"
 
 
+# ── PID Revenue ─────────────────────────────────────────────────────────────
+def _revenue(ws, cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel):
+    df = revenue_table(cfg, dev, bm)
+    cols = REVENUE_COLUMNS
+    LAST = len(cols)
+    t1, t2 = _titles(cfg)
+    _title_block(ws, t1, t2, f"PID Revenue — Equivalent Tax Rate ${cfg.effective_pid_rate:.4f}"
+                             + (f", TIRZ Credit ${cfg.tirz_rate:.4f}" if cfg.tirz_rate else ""), LAST)
+    ws.row_dimensions[5].height = 52
+    for i, h in enumerate(cols):
+        _hdr(ws, 5, 1 + i, h, 10 if i < 2 else 15)
+    L = {h: CL(1 + i) for i, h in enumerate(cols)}
+    first = 6
+    for i, (_, row) in enumerate(df.iterrows()):
+        r = first + i
+        f = _band(i)
+        calc = {
+            "Net Paid by Property Owners": f"={L['PID Revenue at Equivalent Tax Rate']}{r}-{L['TIRZ Credit']}{r}",
+            "Available for Debt Service (P&I)": (f"={L['Annual Installments Levied']}{r}"
+                                                 f"-{L['Less: Administrative Expenses']}{r}-{L['Less: Additional Interest']}{r}"),
+            "Collections at Tax Collection %": f"={L['Available for Debt Service (P&I)']}{r}*{cfg.tax_collection}",
+            "Coverage": f'=IF({L["Net Debt Service"]}{r}=0,"",{L["Collections at Tax Collection %"]}{r}/{L["Net Debt Service"]}{r})',
+        }
+        for j, h in enumerate(cols):
+            if h == "Bond Year (9/1)":
+                _cell(ws, r, 1 + j, str(int(row[h])), fill=f, font=_BOLD_FONT, align=_CENTER)
+            elif h in calc:
+                _cell(ws, r, 1 + j, calc[h], _FMT_X if h == "Coverage" else _FMT_DOLLAR, f)
+            else:
+                _cell(ws, r, 1 + j, float(row[h]), _FMT_NUM if h == "Assessed Lots" else _FMT_DOLLAR, f)
+    tr = first + len(df)
+    _cell(ws, tr, 1, "Total", fill=_TOTAL_FILL, font=_TOTAL_FONT, align=_CENTER)
+    for j, h in enumerate(cols[1:], start=2):
+        sumit = h not in ("Assessed Lots", "Value of Assessed Lots (at ASP)", "Coverage", "Taxable Value on Roll")
+        _cell(ws, tr, j, f"=SUM({CL(j)}{first}:{CL(j)}{tr - 1})" if sumit else None,
+              _FMT_DOLLAR if sumit else None, _TOTAL_FILL, _TOTAL_FONT)
+    notes = [
+        "PID Revenue at Equivalent Tax Rate = assessed lots × ASP ÷ 100 × the equivalent rate — what the rate supports; "
+        "it sets each lot's installment and sizes the bonds. TIRZ Credit = the same value ÷ 100 × the TIRZ rate.",
+        "Annual Installments Levied = what the assessment roll bills (below the revenue at the rate when a series is "
+        "sized to its improvement costs or to value-to-lien). Available for debt service = installments less "
+        "administrative expenses and the additional interest (Delinquency & Prepayment Reserve).",
+        f"Taxable Value on Roll = homes closed at ASP plus delivered lots at lot value on the roll billed for that bond "
+        f"year (value created in a year reaches the roll {cfg.av_lag_years} year(s) later; installments are billed "
+        f"~October 1 for the bond year ending September 1) — the equivalent rate applied to it shows what an ad valorem "
+        f"levy would raise on development actually in place.",
+    ]
+    for k, t in enumerate(notes):
+        ws.cell(row=tr + 2 + k, column=1, value=t).font = _NOTE_FONT
+    ws.freeze_panes = "B6"
+
+
 # ── Public entry point ───────────────────────────────────────────────────────
 def build_excel_report(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
                        output_path: str) -> str:
     wb = openpyxl.Workbook()
-    sheets = ["Summary", "Sources and Uses", "Bond Sizing Analysis", "Debt Service",
+    sheets = ["Summary", "Sources and Uses", "PID Revenue", "Bond Sizing Analysis", "Debt Service",
               "Assessment Roll", "Annual Installments", "Project and PID Rev Analysis",
               "Tax Rate and VTL Tests", "Homeowner Cost Comparison"]
     ws_map = {}
@@ -711,6 +763,7 @@ def build_excel_report(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondMod
     # S&U first: Summary references its total cells
     _sources_uses(ws_map["Sources and Uses"], cfg, bm)
     _summary(ws_map["Summary"], cfg, bm, dev)
+    _revenue(ws_map["PID Revenue"], cfg, dev, bm)
     _bond_sizing(ws_map["Bond Sizing Analysis"], cfg, bm)
     _debt_service(ws_map["Debt Service"], cfg, bm)
     _assessment_roll(ws_map["Assessment Roll"], cfg, bm)

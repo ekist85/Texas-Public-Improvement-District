@@ -57,8 +57,11 @@ one delivery date per area) still load — each area is treated as a single deli
 2. **Maximum assessment per lot** = PV of (installment − administrative expenses) at
    coupon + 0.50% additional interest (+ optional sizing haircut). Each installment pays admin,
    additional interest (to the Delinquency & Prepayment Reserve), interest and principal.
-3. **Par by series** = the smallest of assessment capacity, the par needed to fund the area's
-   improvement costs (optional), and value ÷ minimum VTL (optional). Assessments are levied equal to par.
+3. **One bond financing per year**: improvement areas whose bonds close in the same calendar year are
+   financed by one series (dated the earliest of their bond dates; lots, costs and deliveries combined;
+   CAPI override of the first area). **Par by series** = the smallest of assessment capacity, the par
+   needed to fund the improvement costs (optional), and value ÷ minimum VTL (optional). Assessments are
+   levied equal to par.
 4. **Debt service**: March 1 / September 1 interest, September 1 principal matched to the
    assessment amortization; capitalized interest through the CAPI period.
 5. **Sources & uses**: Project Fund (developer reimbursement) is the residual after the reserve fund,
@@ -67,8 +70,11 @@ one delivery date per area) still load — each area is treated as a single deli
    later (first-in, first-out by open month, then table order); delivered, unbuilt lots carry their lot
    value on the tax roll; at bond delivery, closed homes count at ASP, delivered lots at lot value and
    lots not yet delivered at UNDELIVERED_LOT_VALUE_PCT of lot value (value-to-lien).
-7. **Tests**: overlapping tax rate (net of TIRZ) vs. cap, value-to-lien at delivery, annual P&I coverage.
-8. **Homeowner Cost Comparison**: PID (net of TIRZ) vs. no-PID annual cost, down payment and home price per lot type.
+7. **PID Revenue** (by bond year): revenue at the equivalent rate on the assessed lots, TIRZ credit, net
+   paid by owners, installments levied, admin and additional interest, available for debt service,
+   net debt service and coverage, and the equivalent rate applied to the taxable value on the roll.
+8. **Tests**: overlapping tax rate (net of TIRZ) vs. cap, value-to-lien at delivery, annual P&I coverage.
+9. **Homeowner Cost Comparison**: PID (net of TIRZ) vs. no-PID annual cost, down payment and home price per lot type.
 
 Administrative expenses can be a fixed amount per lot, a fixed amount per bond series (e.g. the
 city's annual PID administration, spread across that series' lots), or both.
@@ -88,7 +94,8 @@ Validation:
 |---|---|
 | Inputs, Development Inputs, Overlapping Taxes | the only cells to edit (yellow) — up to 8 lot types, 10 series |
 | Summary | memo table, results by series, model checks (OK / CHECK), key assumptions |
-| Sources and Uses · Bond Sizing Analysis · Assessment Roll | output tables across all series |
+| Sources and Uses · PID Revenue · Bond Sizing Analysis · Assessment Roll | output tables across all series |
+| Series Map | assigns improvement areas to one series per bond year |
 | Annual Installments | per-lot schedule — pick a series (1–10) and lot type (1–8) |
 | Project and PID Rev Analysis · Tax Rate and VTL Tests · Homeowner Cost Comparison | as in the Python report |
 | Series 1 … Series 10 | each improvement area's full calculation: capacity, sizing, annual bond and installment schedule, reserve, CAPI, sources & uses |
@@ -107,7 +114,7 @@ bond delivery valued at 60%).
 Named like the other state models: `<m.d.yyyy> - PID Analysis - <District> - <N> Lots - Tierra
 Financial Advisors` (date = Date of the Analysis input).
 
-- **Excel report** (`… .xlsx`): Summary · Sources and Uses · Bond Sizing Analysis · Debt Service ·
+- **Excel report** (`… .xlsx`): Summary · Sources and Uses · PID Revenue · Bond Sizing Analysis · Debt Service ·
   Assessment Roll · Annual Installments · Project and PID Rev Analysis · Tax Rate and VTL Tests ·
   Homeowner Cost Comparison (plus CSVs).
 - **PID memo** (`… - Memo.html`): Word-ready memo in the Utah / Colorado / Arizona format — Tierra

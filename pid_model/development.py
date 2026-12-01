@@ -77,15 +77,21 @@ class DevelopmentProjection:
         return sum(n for m, n in self.closings.get((phase, product), {}).items()
                    if m < as_of)
 
-    def phase_value(self, phase_name: str, as_of: date) -> float:
-        """Estimated value of an improvement area at ``as_of`` (bond delivery):
+    def series_homes_closed_by(self, ph, product: str, as_of: date) -> int:
+        """Homes closed before ``as_of`` across the area(s) in a series."""
+        return sum(self.homes_closed_by(n, product, as_of) for n in ph.member_names)
+
+    def phase_value(self, ph, as_of: date) -> float:
+        """Estimated value of an improvement area / series at ``as_of`` (bond delivery):
         closed homes at ASP, delivered lots not yet built on at as-developed lot value,
-        and lots not yet delivered at UNDELIVERED_LOT_VALUE_PCT of lot value."""
-        ph = next(p for p in self.cfg.phases if p.name == phase_name)
+        and lots not yet delivered at UNDELIVERED_LOT_VALUE_PCT of lot value.
+        ``ph`` is a Phase (or an area name)."""
+        if isinstance(ph, str):
+            ph = next(p for p in self.cfg.phases if p.name == ph)
         val = 0.0
         for prod_name, lots in ph.lots.items():
             lot_value = self.cfg.product(prod_name).lot_value
-            homes = self.homes_closed_by(phase_name, prod_name, as_of)
+            homes = self.series_homes_closed_by(ph, prod_name, as_of)
             delivered = max(ph.delivered_by(prod_name, as_of), homes)
             val += homes * self.asp(prod_name, as_of.year)
             val += (delivered - homes) * lot_value

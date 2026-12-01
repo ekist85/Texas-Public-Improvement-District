@@ -56,6 +56,11 @@ class Phase:
     improvement_costs: float          # authorized improvement costs allocable to the area
     capi_months: Optional[int] = None  # override of CAPI_PERIOD for this series
     deliveries: list[LotDelivery] = field(default_factory=list)
+    members: list[str] = field(default_factory=list)   # areas combined into this series (one per bond year)
+
+    @property
+    def member_names(self) -> list[str]:
+        return self.members or [self.name]
 
     def schedule(self) -> list[LotDelivery]:
         """Delivery tranches for this area (falls back to one delivery of all lots)."""

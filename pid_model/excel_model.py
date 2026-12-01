@@ -30,6 +30,7 @@ from openpyxl.utils import get_column_letter as CL
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from .bonds import REVENUE_COLUMNS
 from .config import ModelConfig, sample_config
 from .inputs import (DL_AREA_COL, DL_DATE_COL, DL_FIRST_ROW, DL_LAST_ROW, DL_LOT_COL0, DL_TOTAL_COL,
                      MAX_DELIVERIES, OT_ROW,
@@ -48,11 +49,16 @@ PROD_ROW = {"name": DI_PROD_HDR_ROW + 1, "asp": DI_PROD_HDR_ROW + 2,
 PH0 = DI_PHASE_HDR_ROW + 1                        # first phase row on Development Inputs (14)
 PH1 = PH0 + NS - 1                                # last phase row (23)
 LOT_COL0 = 7                                      # column G = lots for product 1
-_PH_NAMES = f"{DI}!$B${PH0}:$B${PH1}"             # improvement area names
-_PH_BONDS = f"{DI}!$D${PH0}:$D${PH1}"             # bond delivery dates
-_PH_LOTS = f"{DI}!$O${PH0}:$O${PH1}"              # total lots (calculated from Lot Delivery)
-# active areas = named, with lots; used to letter series that close in the same year (2029A / 2029B)
-_PH_ACTIVE = f'({_PH_NAMES}<>"")*({_PH_LOTS}>0)'
+# Series Map: one bond financing per year — improvement areas whose bonds close in the
+# same calendar year are combined into one series.
+SM = "'Series Map'"
+SM_A0, SM_A1 = 7, 7 + MAX_PHASES - 1              # area rows 7-16
+SM_S0, SM_S1 = 21, 21 + MAX_PHASES - 1            # series rows 21-30
+# area columns: B name, C active, D bond date, E bond year, F costs, G CAPI months, H first lot delivery,
+#               I first member of its year, J series #
+# series columns: B year, C bond date, D costs, E CAPI months, F first lot delivery, G area names
+def _sm_area(col: str) -> str:
+    return f"{SM}!${col}${SM_A0}:${col}${SM_A1}"
 
 
 def pcol(p: int) -> str:
@@ -114,6 +120,60 @@ def _title(ws, line3: str, last_col: int):
     ws.sheet_view.showGridLines = False
 
 
+# ── Series Map ───────────────────────────────────────────────────────────────
+def _series_map(ws):
+    _title(ws, "Series Map — one bond financing per year (areas closing in the same year are combined)", 10)
+    for col, w in {"A": 6, "B": 34, "C": 12, "D": 14, "E": 12, "F": 14, "G": 12, "H": 14, "I": 12, "J": 10}.items():
+        ws.column_dimensions[col].width = w
+    _section(ws, 5, "Improvement areas (from Development Inputs)", 1, 10)
+    for c, h in enumerate(["#", "Improvement Area", "Active", "Bond Delivery", "Bond Year", "Improvement Costs",
+                           "CAPI Months", "First Lot Delivery", "First in Year", "Series #"], 1):
+        _hdr(ws, 6, c, h)
+    yrs = f"$B${SM_S0}:$B${SM_S1}"
+    for i in range(MAX_PHASES):
+        r, dr = SM_A0 + i, PH0 + i
+        f = _band(i)
+        _cell(ws, r, 1, i + 1, "0", f, align=_CENTER)
+        _cell(ws, r, 2, f'=IF({DI}!$B${dr}="","",{DI}!$B${dr})', fill=f, align=_LEFT)
+        _cell(ws, r, 3, f'=IF(AND($B{r}<>"",N({DI}!$O${dr})>0,{DI}!$D${dr}<>""),1,0)', "0", f, align=_CENTER)
+        _cell(ws, r, 4, f'=IF($C{r}=1,{DI}!$D${dr},"")', _FMT_DATE, f)
+        _cell(ws, r, 5, f"=IF($C{r}=1,YEAR({DI}!$D${dr}),0)", "0", f, align=_CENTER)
+        _cell(ws, r, 6, f"=IF($C{r}=1,N({DI}!$E${dr}),0)", _FMT_DOLLAR, f)
+        _cell(ws, r, 7, f'=IF({DI}!$F${dr}="",CAPI_PERIOD,{DI}!$F${dr})', "0", f, align=_CENTER)
+        _cell(ws, r, 8, f'=IF($C{r}=1,{DI}!$C${dr},"")', _FMT_DATE, f)
+        _cell(ws, r, 9, f'=IF($C{r}=0,0,IF(AND($D{r}=_xlfn.MINIFS($D${SM_A0}:$D${SM_A1},$C${SM_A0}:$C${SM_A1},1,'
+                        f'$E${SM_A0}:$E${SM_A1},$E{r}),COUNTIFS($C$6:$C{r - 1},1,$E$6:$E{r - 1},$E{r},'
+                        f'$D$6:$D{r - 1},$D{r})=0),1,0))', "0", f, align=_CENTER)
+        _cell(ws, r, 10, f"=IF($C{r}=0,0,IFERROR(MATCH($E{r},{yrs},0),0))", "0", f, align=_CENTER)
+    _section(ws, SM_S0 - 2, "Series (one per bond year, in year order)", 1, 10)
+    for c, h in enumerate(["Series", "Bond Year", "Bond Delivery", "Improvement Costs", "CAPI Months",
+                           "First Lot Delivery", "Improvement Area(s)"], 1):
+        _hdr(ws, SM_S0 - 1, c, h)
+    A = lambda col: f"${col}${SM_A0}:${col}${SM_A1}"            # noqa: E731
+    for k in range(MAX_PHASES):
+        r = SM_S0 + k
+        f = _band(k)
+        _cell(ws, r, 1, k + 1, "0", f, align=_CENTER)
+        prev = "0" if k == 0 else f"$B{r - 1}"
+        guard = "" if k == 0 else f"$B{r - 1}=0,0,"
+        minifs = f'_xlfn.MINIFS({A("E")},{A("C")},1,{A("E")},">"&{prev})'
+        yr = f"=IF({guard}{minifs})" if k else f"={minifs}"
+        _cell(ws, r, 2, yr, "0", f, align=_CENTER)
+        _cell(ws, r, 3, f'=IF($B{r}=0,"",_xlfn.MINIFS({A("D")},{A("C")},1,{A("E")},$B{r}))', _FMT_DATE, f)
+        _cell(ws, r, 4, f"=SUMIFS({A('F')},{A('C')},1,{A('E')},$B{r})", _FMT_DOLLAR, f)
+        _cell(ws, r, 5, f"=IF($B{r}=0,CAPI_PERIOD,SUMIFS({A('G')},{A('I')},1,{A('E')},$B{r}))", "0", f, align=_CENTER)
+        _cell(ws, r, 6, f'=IF($B{r}=0,"",_xlfn.MINIFS({A("H")},{A("C")},1,{A("E")},$B{r}))', _FMT_DATE, f)
+        names = "&".join(f'IF(AND($C${SM_A0 + i}=1,$E${SM_A0 + i}=$B{r})," & "&$B${SM_A0 + i},"")'
+                         for i in range(MAX_PHASES))
+        _cell(ws, r, 7, f'=IF($B{r}=0,"",MID({names},4,999))', fill=f, align=_LEFT)
+        ws.column_dimensions["G"].width = 12
+    ws.column_dimensions["G"].width = 40
+    ws.cell(row=SM_S1 + 2, column=1, value="Improvement areas whose bonds close in the same calendar year are "
+            "financed by one series dated the earliest of their bond dates; their lots, costs and lot deliveries are "
+            "combined, and the series uses the CAPI months of its first area (earliest bond date, then table "
+            "order).").font = _NOTE_FONT
+
+
 # ── Absorption ───────────────────────────────────────────────────────────────
 ND = MAX_DELIVERIES
 AB_T0 = 7                                          # delivery rows 7-36 (one per Lot Delivery row)
@@ -123,7 +183,8 @@ AB_M1 = AB_M0 + AB_NM - 1
 AB_AREA, AB_OPEN, AB_BOND, AB_DYR, AB_DDATE = 3, 4, 5, 6, 7   # C area #, D open month, E bond date, F yr, G date
 AB_LOTS0 = 8                                       # H..O lots by product
 AB_EARLY0 = 16                                     # P..W lots ahead in the FIFO queue
-AB_HOMES0 = 24                                     # X..AE homes closed before the area's bond delivery
+AB_HOMES0 = 24                                     # X..AE homes closed before the series' bond delivery
+AB_SER = AB_HOMES0 + MAX_PRODUCTS                  # AF series # (one per bond year)
 AB_AVAIL0 = 3                                      # monthly: C..J lots open
 AB_CUM0 = 11                                       # monthly: K..R cumulative closings
 
@@ -133,15 +194,15 @@ def _ab_rng(col: int) -> str:
 
 
 def _absorption(ws):
-    _title(ws, "Absorption — Lot Deliveries, Lots Open and Home Closings (Monthly)", AB_HOMES0 + NP - 1)
+    _title(ws, "Absorption — Lot Deliveries, Lots Open and Home Closings (Monthly)", AB_SER)
     ws.column_dimensions["A"].width = 11
     ws.column_dimensions["B"].width = 26
     for c in range(3, AB_HOMES0 + NP):
         ws.column_dimensions[CL(c)].width = 10
     _section(ws, 5, "Lot deliveries (one row per Lot Delivery row): open month = delivery + MONTHS_LOT_TO_CLOSE; "
                     "lots ahead in the FIFO queue; homes closed before the area's bond delivery", 1, AB_HOMES0 + NP - 1)
-    heads = {1: "#", 2: "Improvement Area", AB_AREA: "Area #", AB_OPEN: "Open Month", AB_BOND: "Area Bond Delivery",
-             AB_DYR: "Delivery Yr", AB_DDATE: "Delivery Date"}
+    heads = {1: "#", 2: "Improvement Area", AB_AREA: "Area #", AB_OPEN: "Open Month", AB_BOND: "Series Bond Delivery",
+             AB_DYR: "Delivery Yr", AB_DDATE: "Delivery Date", AB_SER: "Series #"}
     for p in range(1, NP + 1):
         heads[AB_LOTS0 + p - 1] = f"Lots P{p}"
         heads[AB_EARLY0 + p - 1] = f"Ahead P{p}"
@@ -164,7 +225,9 @@ def _absorption(ws):
         _cell(ws, r, AB_DDATE, f"=IF($C{r}=0,DATE(2999,1,1),{dd})", _FMT_DATE, f)
         _cell(ws, r, AB_OPEN, f"=IF($C{r}=0,DATE(2999,1,1),DATE(YEAR(EDATE($G{r},MONTHS_LOT_TO_CLOSE)),"
                               f"MONTH(EDATE($G{r},MONTHS_LOT_TO_CLOSE)),1))", _FMT_DATE, f)
-        _cell(ws, r, AB_BOND, f"=IF($C{r}=0,DATE(2999,1,1),INDEX({DI}!$D${PH0}:$D${PH1},$C{r}))", _FMT_DATE, f)
+        _cell(ws, r, AB_SER, f"=IF($C{r}=0,0,INDEX({_sm_area('J')},$C{r}))", "0", f, align=_CENTER)
+        _cell(ws, r, AB_BOND, f"=IF(OR($C{r}=0,$AF{r}=0),DATE(2999,1,1),INDEX({SM}!$C${SM_S0}:$C${SM_S1},$AF{r}))",
+              _FMT_DATE, f)
         _cell(ws, r, AB_DYR, f"=IF($C{r}=0,9999,YEAR($G{r}))", "0", f)
         for p in range(1, NP + 1):
             lc = CL(AB_LOTS0 + p - 1)
@@ -211,19 +274,14 @@ def _series(ws, k: int):
     _section(ws, 5, "Series Information", 2, 11)
     rows = [
         (R_NUM, "Series Number", k, "0"),
-        (R_AREA, "Improvement Area", f'=IF({DI}!$B${dr}="","",{DI}!$B${dr})', None),
+        (R_AREA, "Improvement Area(s)", f'=IF({SM}!$G${SM_S0 + k - 1}="","",{SM}!$G${SM_S0 + k - 1})', None),
         (R_ACTIVE, "Active (1 = yes)", f'=IF(OR(C{R_AREA}="",$K${P_LOTS}=0),0,1)', "0"),
-        (R_LABEL, "Series Label",
-         f'=IF(C{R_ACTIVE}=0,"Series {k} (not used)","Series "&YEAR(C{R_BONDDEL})'
-         f'&IF(SUMPRODUCT({_PH_ACTIVE}*(YEAR({_PH_BONDS})=YEAR(C{R_BONDDEL})))>1,'
-         f'CHAR(65+SUMPRODUCT({_PH_ACTIVE}*(YEAR({_PH_BONDS})=YEAR(C{R_BONDDEL}))'
-         f'*(({_PH_BONDS}<C{R_BONDDEL})+({_PH_BONDS}=C{R_BONDDEL})*(ROW({_PH_BONDS})<{PH0 + k - 1})))),""))',
-         None),
-        (R_LOTDEL, "First Lot Delivery", f'=IF(OR(C{R_AREA}="",{DI}!$C${dr}=""),DATE(2000,6,1),{DI}!$C${dr})',
+        (R_LABEL, "Series Label", f'=IF(C{R_ACTIVE}=0,"Series {k} (not used)","Series "&YEAR(C{R_BONDDEL}))', None),
+        (R_LOTDEL, "First Lot Delivery", f'=IF(C{R_AREA}="",DATE(2000,6,1),{SM}!$F${SM_S0 + k - 1})', _FMT_DATE),
+        (R_BONDDEL, "Bond Delivery (Dated Date)", f'=IF(C{R_AREA}="",DATE(2000,9,1),{SM}!$C${SM_S0 + k - 1})',
          _FMT_DATE),
-        (R_BONDDEL, "Bond Delivery (Dated Date)", f'=IF(C{R_AREA}="",DATE(2000,9,1),{DI}!$D${dr})', _FMT_DATE),
-        (R_COSTS, "Improvement Costs", f"=N({DI}!$E${dr})", _FMT_DOLLAR),
-        (R_CAPIM, "Capitalized Interest (months)", f'=IF({DI}!$F${dr}="",CAPI_PERIOD,{DI}!$F${dr})', "0"),
+        (R_COSTS, "Improvement Costs", f"=N({SM}!$D${SM_S0 + k - 1})", _FMT_DOLLAR),
+        (R_CAPIM, "Capitalized Interest (months)", f"={SM}!$E${SM_S0 + k - 1}", "0"),
         (R_CAPIEND, "Capitalized Interest End", f"=EDATE(C{R_BONDDEL},C{R_CAPIM})", _FMT_DATE),
         (R_FP, "First Principal (Bond Year)",
          f"=YEAR(C{R_CAPIEND})+IF(DATE(YEAR(C{R_CAPIEND}),PRIN_MATURITY,1)<=C{R_CAPIEND},1,0)", "0"),
@@ -253,7 +311,8 @@ def _series(ws, k: int):
     prows = [
         (P_NAME, "Lot Type", lambda c, p: f'=IF({DI}!{pcol(p)}${PROD_ROW["name"]}="","",'
                                           f'{DI}!{pcol(p)}${PROD_ROW["name"]})', None, None),
-        (P_LOTS, "Lots", lambda c, p: f"=N({DI}!{lcol(p)}${dr})", _FMT_NUM, "sum"),
+        (P_LOTS, "Lots", lambda c, p: (f"=SUMIFS({DI}!${lcol(p)}${PH0}:${lcol(p)}${PH1},{_sm_area('E')},"
+                                        f"{SM}!$B${SM_S0 + k - 1},{_sm_area('C')},1)"), _FMT_NUM, "sum"),
         (P_ASP, "Average Selling Price", lambda c, p: f"=N({DI}!{pcol(p)}${PROD_ROW['asp']})", _FMT_DOLLAR, None),
         (P_LOTVAL, "As-Developed Lot Value", lambda c, p: f"=N({DI}!{pcol(p)}${PROD_ROW['lotval']})",
          _FMT_DOLLAR, None),
@@ -271,7 +330,7 @@ def _series(ws, k: int):
         (P_CAPTOT, "Total Assessment Capacity", lambda c, p: f"={c}{P_LOTS}*{c}{P_CAP}", _FMT_DOLLAR, "sum"),
         (P_ASSESS, "Assessment Levied per Lot", lambda c, p: f"={c}{P_CAP}*{K}{Z_SCALE}", _FMT_DOLLAR2, None),
         (P_HOMES, "Homes Closed before Bond Delivery",
-         lambda c, p: f"=SUMIF({AB}!{_ab_rng(AB_AREA)},{K}{R_NUM},{AB}!{_ab_rng(AB_HOMES0 + p - 1)})",
+         lambda c, p: f"=SUMIF({AB}!{_ab_rng(AB_SER)},{K}{R_NUM},{AB}!{_ab_rng(AB_HOMES0 + p - 1)})",
          _FMT_NUM, "sum"),
         (P_VALUE, "Estimated Value at Bond Delivery",
          lambda c, p: f"={c}{P_HOMES}*{c}{P_ASP}*{INFL.format(y=f'YEAR({K}{R_BONDDEL})')}"
@@ -285,7 +344,7 @@ def _series(ws, k: int):
         (P_ETR, "Equivalent Tax Rate (first year)",
          lambda c, p: f'=IF(OR({c}{P_LOTS}=0,{c}{P_ASP}=0),"",{c}{P_INST1}/{c}{P_ASP}*100)', _FMT_RATE, None),
         (P_DELIV, "Lots Delivered by Bond Delivery",
-         lambda c, p: (f'=SUMIFS({AB}!{_ab_rng(AB_LOTS0 + p - 1)},{AB}!{_ab_rng(AB_AREA)},{K}{R_NUM},'
+         lambda c, p: (f'=SUMIFS({AB}!{_ab_rng(AB_LOTS0 + p - 1)},{AB}!{_ab_rng(AB_SER)},{K}{R_NUM},'
                        f'{AB}!{_ab_rng(AB_DDATE)},"<="&{K}{R_BONDDEL})'), _FMT_NUM, "sum"),
     ]
     for i, (r, lab, fn, fmt, tot) in enumerate(prows):
@@ -509,6 +568,64 @@ def _bond_sizing(ws):
     ws.cell(row=tr + 2, column=1, value="Installments are billed each October, due January 31, and pay the "
             "March 1 and September 1 debt service of that bond year. Debt service is net of capitalized "
             "interest.").font = _NOTE_FONT
+    ws.freeze_panes = "B6"
+
+
+def _revenue(ws):
+    cols = REVENUE_COLUMNS
+    _title(ws, '="PID Revenue — Equivalent Tax Rate $"&TEXT(PID_RATE,"0.0000")'
+               '&IF(TIRZ_RATE>0,", TIRZ Credit $"&TEXT(TIRZ_RATE,"0.0000"),"")', len(cols))
+    ws.row_dimensions[5].height = 52
+    for i, h in enumerate(cols):
+        _hdr(ws, 5, 1 + i, h, 10 if i < 2 else 15)
+    BS, PR = "'Bond Sizing Analysis'", "'Project and PID Rev Analysis'"
+    ds_col = CL(8 + NS)
+    NR = 60
+    for i in range(NR):
+        r = 6 + i
+        f = _band(i)
+        blank = f'$A{r}=""'
+        val = "+".join(f"IF(AND(N($A{r})>={S(k)}!$C${R_FPX},N($A{r})<={S(k)}!$C${R_FINX}),"
+                       f"SUMPRODUCT({S(k)}!$C${P_LOTS}:$J${P_LOTS},{S(k)}!$C${P_ASP}:$J${P_ASP}),0)"
+                       for k in range(1, NS + 1))
+        cells = [
+            (f'=IF({BS}!$A{r}="","",{BS}!$A{r})', "0", _CENTER, _BOLD_FONT),
+            (f'=IF({blank},"",{BS}!$B{r})', _FMT_NUM, _RIGHT, None),
+            (f'=IF({blank},"",{val})', _FMT_DOLLAR, _RIGHT, None),
+            (f'=IF({blank},"",C{r}/100*PID_RATE)', _FMT_DOLLAR, _RIGHT, None),
+            (f'=IF({blank},"",C{r}/100*MIN(TIRZ_RATE,PID_RATE))', _FMT_DOLLAR, _RIGHT, None),
+            (f'=IF({blank},"",D{r}-E{r})', _FMT_DOLLAR, _RIGHT, None),
+            (f'=IF({blank},"",{BS}!$G{r})', _FMT_DOLLAR, _RIGHT, None),
+            (f'=IF({blank},"",{BS}!$F{r})', _FMT_DOLLAR, _RIGHT, None),
+            (f'=IF({blank},"",{BS}!$E{r})', _FMT_DOLLAR, _RIGHT, None),
+            (f'=IF({blank},"",G{r}-H{r}-I{r})', _FMT_DOLLAR, _RIGHT, None),
+            (f'=IF({blank},"",J{r}*TAX_COLLECTION_PRC)', _FMT_DOLLAR, _RIGHT, None),
+            (f'=IF({blank},"",{BS}!${ds_col}{r})', _FMT_DOLLAR, _RIGHT, None),
+            (f'=IF(OR({blank},N(L{r})=0),"",K{r}/L{r})', _FMT_X, _RIGHT, None),
+            (f'=IF({blank},"",IFERROR(INDEX({PR}!$X$6:$X$45,MATCH($A{r}-1,{PR}!$Y$6:$Y$45,0)),0))', _FMT_DOLLAR,
+             _RIGHT, None),
+            (f'=IF({blank},"",N{r}/100*PID_RATE)', _FMT_DOLLAR, _RIGHT, None),
+        ]
+        for j, (v, fmt, al, font) in enumerate(cells):
+            _cell(ws, r, 1 + j, v, fmt, f, font or _BODY_FONT, al)
+    tr = 6 + NR
+    _cell(ws, tr, 1, "Total", fill=_TOTAL_FILL, font=_TOTAL_FONT, align=_CENTER)
+    for j, h in enumerate(cols[1:], start=2):
+        sumit = h not in ("Assessed Lots", "Value of Assessed Lots (at ASP)", "Coverage", "Taxable Value on Roll")
+        _cell(ws, tr, j, f"=SUM({CL(j)}6:{CL(j)}{tr - 1})" if sumit else None, _FMT_DOLLAR if sumit else None,
+              _TOTAL_FILL, _TOTAL_FONT)
+    notes = [
+        "PID Revenue at Equivalent Tax Rate = assessed lots x ASP / 100 x the equivalent rate — what the rate supports; it "
+        "sets each lot's installment and sizes the bonds. TIRZ Credit = the same value / 100 x the TIRZ rate.",
+        "Annual Installments Levied = what the assessment roll bills (below the revenue at the rate when a series is sized "
+        "to its improvement costs or to value-to-lien). Available for debt service = installments less administrative "
+        "expenses and the additional interest (Delinquency & Prepayment Reserve).",
+        "Taxable Value on Roll = homes closed at ASP plus delivered lots at lot value on the roll billed for that bond year "
+        "(Project and PID Rev Analysis, by Tax Roll Year) — the equivalent rate applied to it shows what an ad valorem levy "
+        "would raise on development actually in place.",
+    ]
+    for k, t in enumerate(notes):
+        ws.cell(row=tr + 2 + k, column=1, value=t).font = _NOTE_FONT
     ws.freeze_panes = "B6"
 
 
@@ -945,20 +1062,24 @@ def build_excel_model(path: str, cfg: Optional[ModelConfig] = None) -> str:
                "in column D are also read by the Python model.")
     wb.defined_names["PID_RATE"] = DefinedName("PID_RATE", attr_text=f"'Overlapping Taxes'!$D${OT_ROW['pid']}")
 
-    order = ["Summary", "Sources and Uses", "Bond Sizing Analysis", "Assessment Roll", "Annual Installments",
+    order = ["Summary", "Sources and Uses", "PID Revenue", "Bond Sizing Analysis", "Assessment Roll", "Annual Installments",
              "Project and PID Rev Analysis", "Tax Rate and VTL Tests", "Homeowner Cost Comparison"]
     sheets = {name: wb.create_sheet(name) for name in order}
     series = [wb.create_sheet(f"Series {k}") for k in range(1, NS + 1)]
+    smap = wb.create_sheet("Series Map")
     ab = wb.create_sheet(AB)
     ref = wb["Texas PID Reference"]                    # reference tab goes last
     wb.move_sheet(ref, offset=len(wb.sheetnames) - wb.sheetnames.index(ref.title) - 1)
 
+    _series_map(smap)
+    smap.sheet_properties.tabColor = "808080"
     _absorption(ab)
     for k, ws in enumerate(series, 1):
         _series(ws, k)
         ws.sheet_properties.tabColor = "2E6FA3"
     _sources_uses(sheets["Sources and Uses"])
     _bond_sizing(sheets["Bond Sizing Analysis"])
+    _revenue(sheets["PID Revenue"])
     _roll(sheets["Assessment Roll"])
     _installments(sheets["Annual Installments"])
     _project(sheets["Project and PID Rev Analysis"])

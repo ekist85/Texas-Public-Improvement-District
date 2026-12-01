@@ -247,9 +247,35 @@ class BondModel:
         return self._sources_uses(s)
 
     # ── run ─────────────────────────────────────────────────────────────────
+    def series_groups(self) -> list[Phase]:
+        """One bond financing per year: improvement areas whose bonds close in the same
+        calendar year are combined into one series — dated the earliest of their bond dates,
+        with their lots, costs and lot deliveries combined, and the CAPI override of the first
+        area (earliest bond date, then table order)."""
+        groups: dict[int, list[tuple[int, Phase]]] = {}
+        for i, ph in enumerate(self.cfg.phases):
+            if sum(ph.lots.values()) > 0:
+                groups.setdefault(ph.bond_delivery.year, []).append((i, ph))
+        out = []
+        for yr in sorted(groups):
+            members = [ph for _, ph in sorted(groups[yr], key=lambda t: (t[1].bond_delivery, t[0]))]
+            if len(members) == 1:
+                out.append(members[0])
+                continue
+            lots: dict[str, int] = {}
+            for m in members:
+                for p, n in m.lots.items():
+                    lots[p] = lots.get(p, 0) + n
+            in_table_order = [ph for _, ph in sorted(groups[yr], key=lambda t: t[0])]
+            out.append(Phase(" & ".join(m.name for m in in_table_order),
+                             min(m.lot_delivery for m in members), members[0].bond_delivery, lots,
+                             sum(m.improvement_costs for m in members), members[0].capi_months,
+                             [d for m in members for d in m.schedule()], [m.name for m in members]))
+        return out
+
     def run(self) -> "BondModel":
         cfg = self.cfg
-        for ph in sorted(cfg.phases, key=lambda p: p.bond_delivery):
+        for ph in self.series_groups():
             capi_m = cfg.capi_period if ph.capi_months is None else ph.capi_months
             capi_end = ph.bond_delivery + relativedelta(months=capi_m)
             first_prin = capi_end.year + (1 if capi_end.month >= cfg.prin_maturity else 0)
@@ -268,7 +294,7 @@ class BondModel:
             limit, binding = int(cap // cfg.round_to) * cfg.round_to, "Assessment Capacity"
 
             # 2. Value-to-lien cap
-            s.value_at_issuance = self.dev.phase_value(ph.name, ph.bond_delivery)
+            s.value_at_issuance = self.dev.phase_value(ph, ph.bond_delivery)
             s.vtl_par = s.value_at_issuance / cfg.min_vtl if cfg.min_vtl else float("inf")
             if cfg.size_to_vtl.lower().startswith("y") and s.vtl_par < limit:
                 limit, binding = int(s.vtl_par // cfg.round_to) * cfg.round_to, "Value-to-Lien"
@@ -289,14 +315,6 @@ class BondModel:
             s.binding = binding
             s.su = self._try_par(s, limit)
             self.series.append(s)
-        # Series closing in the same year are lettered A, B, … in bond-date order (Series 2029A / 2029B)
-        by_year: dict[int, list[Series]] = {}
-        for s in self.series:
-            by_year.setdefault(s.delivery.year, []).append(s)
-        for yr, group in by_year.items():
-            if len(group) > 1:
-                for i, s in enumerate(group):
-                    s.series_label = f"Series {yr}{chr(65 + i)}"
         return self
 
     # ── roll-ups ─────────────────────────────────────────────────────────────
@@ -343,3 +361,52 @@ class BondModel:
             })
             rows.append(row)
         return pd.DataFrame(rows)
+
+
+# ── PID revenue schedule ─────────────────────────────────────────────────────
+REVENUE_COLUMNS = [
+    "Bond Year (9/1)", "Assessed Lots", "Value of Assessed Lots (at ASP)",
+    "PID Revenue at Equivalent Tax Rate", "TIRZ Credit", "Net Paid by Property Owners",
+    "Annual Installments Levied", "Less: Administrative Expenses", "Less: Additional Interest",
+    "Available for Debt Service (P&I)", "Collections at Tax Collection %", "Net Debt Service",
+    "Coverage", "Taxable Value on Roll", "Revenue at Equivalent Tax Rate on Roll Value",
+]
+
+
+def revenue_table(cfg: ModelConfig, dev: DevelopmentProjection, bm: "BondModel") -> pd.DataFrame:
+    """Annual PID revenue by bond year (installments billed ~October 1, due January 31,
+    paying the March 1 / September 1 debt service of that bond year).
+
+    * PID Revenue at Equivalent Tax Rate — assessed lots × ASP ÷ 100 × the gross equivalent rate
+      (the revenue the rate supports; sets the installment and sizes the bonds).
+    * TIRZ Credit — assessed lots × ASP ÷ 100 × the TIRZ rate (city increment), so the
+      Net Paid by Property Owners is the revenue less the credit.
+    * Annual Installments Levied — what the assessment roll actually bills (lower than the
+      revenue at the rate when a series is sized to its costs or to value-to-lien).
+    * Available for Debt Service — installments less administrative expenses and the additional
+      interest (which funds the Delinquency & Prepayment Reserve); × collection % vs net debt service.
+    * Taxable Value on Roll — actual development (homes at ASP + delivered lots at lot value) on
+      the roll billed for that bond year, and what the equivalent rate would raise on it.
+    """
+    at = bm.annual_table().set_index("Bond Year (9/1)")
+    proj = dev.annual_table()
+    roll = {int(r["Tax Roll Year"]): float(r["Total Taxable Basis"]) for _, r in proj.iterrows()}
+    etr, tirz = cfg.effective_pid_rate, min(cfg.tirz_rate, cfg.effective_pid_rate)
+    rows = []
+    for y, a in at.iterrows():
+        if not (a["Total Net Debt Service"] or a["Total Annual Installments"]):
+            continue
+        value = sum(cfg.product(p).avg_selling_price * s.phase.lots[p]
+                    for s in bm.series if s.first_prin_year <= y <= s.final_year
+                    for p in s.lot_assessments)
+        rev = value / 100 * etr
+        credit = value / 100 * tirz
+        levied = a["Total Annual Installments"]
+        avail = a["Installment - Principal"] + a["Installment - Interest"]
+        ds = a["Total Net Debt Service"]
+        rv = roll.get(int(y) - 1, 0.0)
+        rows.append([int(y), a["Assessed Lots"], value, rev, credit, rev - credit, levied,
+                     a["Administrative Expenses"], a["Additional Interest"], avail,
+                     avail * cfg.tax_collection, ds, (avail * cfg.tax_collection / ds) if ds else None,
+                     rv, rv / 100 * etr])
+    return pd.DataFrame(rows, columns=REVENUE_COLUMNS)
