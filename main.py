@@ -17,11 +17,9 @@ Outputs (in --output, default 'output/')
 from __future__ import annotations
 
 import argparse
-import csv
 import os
 import re
 import sys
-from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -35,24 +33,6 @@ from pid_model.excel_model import build_excel_model       # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_INPUTS = os.path.join(HERE, "inputs", "Texas PID Inputs.xlsx")
-COMPS_CSV = os.path.join(HERE, "research", "recent_texas_pid_deals.csv")
-
-
-def load_comparables() -> list[dict]:
-    if not os.path.exists(COMPS_CSV):
-        return []
-    rows = []
-    with open(COMPS_CSV, newline="") as f:
-        for r in csv.DictReader(f):
-            r = {k: (v if v != "" else None) for k, v in r.items()}
-            if r.get("Sale Date"):
-                r["Sale Date"] = datetime.strptime(r["Sale Date"], "%Y-%m-%d").date()
-            if r.get("Par ($)"):
-                r["Par ($)"] = float(r["Par ($)"])
-            rows.append(r)
-    return rows
-
-
 def run_model(cfg: ModelConfig, output_dir: str = "output", export_csv: bool = True) -> dict:
     print("=" * 72)
     print(f"  Texas PID Model — {cfg.pid_name}")
@@ -120,13 +100,13 @@ def main():
 
     if args.template:
         os.makedirs(os.path.dirname(args.inputs), exist_ok=True)
-        print("Wrote", build_inputs_template(args.inputs, sample_config(), load_comparables()))
+        print("Wrote", build_inputs_template(args.inputs, sample_config()))
         return
     if args.excel_model:
         cfg = sample_config() if args.sample or not os.path.exists(args.inputs) else load_inputs(args.inputs)
         out = os.path.join(HERE, "excel_model", "Texas PID Model.xlsx")
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        print("Wrote", build_excel_model(out, cfg, load_comparables()),
+        print("Wrote", build_excel_model(out, cfg),
               "\n(open in Excel; formulas calculate on open)")
         return
     cfg = sample_config() if args.sample else load_inputs(args.inputs)

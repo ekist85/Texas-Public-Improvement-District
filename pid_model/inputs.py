@@ -11,7 +11,6 @@ inputs templates:
                           LOT DELIVERY table (one row per delivery / takedown, up to 30)
   Overlapping Taxes     — taxing entities and rates; total-rate cap test
   Texas PID Reference   — installment calendar, PID Act provisions, typical city policy items
-  Deal Comparables      — recent Texas PID financings (reference only — not read by the model)
 
     build_inputs_template(path, cfg)   -> writes a styled workbook populated from cfg
     load_inputs(path)                  -> ModelConfig
@@ -282,7 +281,7 @@ def _texas_reference(ws):
                                "are delivered (Development Inputs, one row per series).")])
     _ref_table(
         ws, r, "City PID Policy Items (typical — confirm for each city)",
-        "Recent Texas deals in parentheses; see Deal Comparables.",
+        "Recent Texas deals in parentheses; full list in the repo (research/recent_texas_pid_deals.csv).",
         ["Item", "Typical / Observed"],
         [("Minimum value-to-lien", "3:1 is common; 2:1 accepted with a TIRZ offset (Princeton Eastridge IA #4, "
                                    "2025: 2.0x)."),
@@ -298,7 +297,7 @@ def _texas_reference(ws):
 
 # ── Template builder ─────────────────────────────────────────────────────────
 def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None,
-                          comparables: Optional[list[dict]] = None, return_workbook: bool = False):
+                          return_workbook: bool = False):
     cfg = cfg or sample_config()
     wb = openpyxl.Workbook()
 
@@ -512,32 +511,6 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
 
     # Texas PID Reference -------------------------------------------------------
     _texas_reference(wb.create_sheet("Texas PID Reference"))
-
-    # Deal Comparables ----------------------------------------------------------
-    dc = wb.create_sheet("Deal Comparables")
-    dc.sheet_view.showGridLines = False
-    cols = ["Sale Date", "Issuer", "PID / Improvement Area", "Par ($)", "Final Maturity",
-            "Call", "Top Coupon / Yield", "MMD Spread", "Value-to-Lien", "Underwriter", "Source"]
-    widths = [12, 22, 40, 14, 12, 16, 16, 11, 11, 16, 60]
-    for i, (h, w) in enumerate(zip(cols, widths)):
-        dc.column_dimensions[get_column_letter(2 + i)].width = w
-    dc.column_dimensions["A"].width = 2
-    _title(dc, "Recent Texas PID Financings (reference only — not read by the model)",
-           "Compiled from EMMA official statements / limited offering memoranda and public pricing books. "
-           "Blank = not disclosed in the source reviewed.", 1 + len(cols))
-    for i, h in enumerate(cols):
-        _hdr(dc, 4, 2 + i, h)
-    for k, deal in enumerate(comparables or []):
-        row = 5 + k
-        for i, h in enumerate(cols):
-            v = deal.get(h)
-            c = dc.cell(row=row, column=2 + i, value=v)
-            c.font, c.border = F_LABEL, BORDER
-            if h == "Par ($)" and v:
-                c.number_format = FMT_DOLLAR
-            if h == "Sale Date" and isinstance(v, (date, datetime)):
-                c.number_format = FMT_DATE
-    dc.freeze_panes = "C5"
 
     for name in ("Inputs", DEV_SHEET, "Overlapping Taxes"):
         wb[name].sheet_properties.tabColor = "FFC000"

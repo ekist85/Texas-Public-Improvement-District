@@ -6,7 +6,7 @@ Every number in the workbook is a live Excel formula driven by three input tabs
 range names as the Python inputs workbook, so the Python model can also read
 this file and the two can be reconciled.
 
-    build_excel_model(path, cfg=None, comparables=None)
+    build_excel_model(path, cfg=None)
 
 Calculation flow
   Absorption (monthly)      lots open after delivery + lag; homes close at pace, FIFO by area
@@ -927,24 +927,22 @@ def _summary(ws):
 
 
 # ── Public entry point ───────────────────────────────────────────────────────
-def build_excel_model(path: str, cfg: Optional[ModelConfig] = None,
-                      comparables: Optional[list[dict]] = None) -> str:
+def build_excel_model(path: str, cfg: Optional[ModelConfig] = None) -> str:
     cfg = cfg or sample_config()
-    wb = build_inputs_template(None, cfg, comparables, return_workbook=True)
+    wb = build_inputs_template(None, cfg, return_workbook=True)
     ws_in = wb["Inputs"]
     ws_in.cell(row=2, column=2, value="Recalculating Excel model — edit the yellow Value cells only; every other "
                "tab updates automatically. Lot types and improvement areas are on Development Inputs. Range names "
                "in column D are also read by the Python model.")
     wb.defined_names["PID_RATE"] = DefinedName("PID_RATE", attr_text=f"'Overlapping Taxes'!$D${OT_ROW['pid']}")
 
-    comps = wb["Deal Comparables"]
     order = ["Summary", "Sources and Uses", "Bond Sizing Analysis", "Assessment Roll", "Annual Installments",
              "Project and PID Rev Analysis", "Tax Rate and VTL Tests", "Homeowner Cost Comparison"]
     sheets = {name: wb.create_sheet(name) for name in order}
     series = [wb.create_sheet(f"Series {k}") for k in range(1, NS + 1)]
     ab = wb.create_sheet(AB)
-    for ref in (wb["Texas PID Reference"], comps):      # reference tabs go last
-        wb.move_sheet(ref, offset=len(wb.sheetnames) - wb.sheetnames.index(ref.title) - 1)
+    ref = wb["Texas PID Reference"]                    # reference tab goes last
+    wb.move_sheet(ref, offset=len(wb.sheetnames) - wb.sheetnames.index(ref.title) - 1)
 
     _absorption(ab)
     for k, ws in enumerate(series, 1):

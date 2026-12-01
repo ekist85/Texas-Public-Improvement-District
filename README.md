@@ -43,7 +43,6 @@ Range Name / Notes columns, mid-blue section bands, yellow input cells).
 | **Development Inputs** | PRODUCT SETUP grid (one column per lot type: name, base ASP, as-developed lot value, pacing per month; total units calculated); IMPROVEMENT AREAS / BOND SERIES (one row per series: bond delivery, improvement costs, CAPI override — first lot delivery and lots by type are calculated); and LOT DELIVERY (one row per delivery / takedown, up to 30: improvement area, delivery date, lots by type). |
 | **Overlapping Taxes** | Taxing entities and rates; shows room under the city's total-rate cap. |
 | **Texas PID Reference** | Annual installment calendar, key PID Act provisions and typical city PID policy items (reference only). |
-| **Deal Comparables** | Recent Texas PID financings for reference (not read by the model). |
 
 Older inputs files (a "Developer Information" tab, or lots entered directly on the improvement-area rows with
 one delivery date per area) still load — each area is treated as a single delivery.
