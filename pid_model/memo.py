@@ -164,7 +164,8 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     closings = {int(r["Year"]): int(r["Homes Per Year"]) for _, r in at.iterrows() if r["Homes Per Year"]}
     deliveries: dict[int, int] = {}
     for ph in cfg.phases:
-        deliveries[ph.lot_delivery.year] = deliveries.get(ph.lot_delivery.year, 0) + sum(ph.lots.values())
+        for d in ph.schedule():
+            deliveries[d.date.year] = deliveries.get(d.date.year, 0) + sum(d.lots.values())
     total_lots = cfg.total_lots
     total_homes = sum(closings.values())
     lot_w = [(cfg.product(p).avg_selling_price, n) for ph in cfg.phases for p, n in ph.lots.items()]
@@ -180,15 +181,20 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
 
     # ── Assumption bullets ─────────────────────────────────────────────────
     costs = sum(ph.improvement_costs for ph in cfg.phases)
-    phase_txt = _join([f"{sum(ph.lots.values()):,} lots in {ph.lot_delivery:%B %Y} ({ph.name})"
-                       for ph in sorted(cfg.phases, key=lambda p: p.lot_delivery)])
+    def _area_txt(ph):
+        sched = sorted(ph.schedule(), key=lambda d: (d.date, d.seq))
+        if len(sched) == 1:
+            return f"{sum(ph.lots.values()):,} lots in {sched[0].date:%B %Y} ({ph.name})"
+        parts = _join([f"{sum(d.lots.values()):,} in {d.date:%B %Y}" for d in sched])
+        return f"{sum(ph.lots.values()):,} lots in {ph.name} ({parts})"
+    phase_txt = _join([_area_txt(ph) for ph in sorted(cfg.phases, key=lambda p: p.lot_delivery)])
     used = [p for p in cfg.products if any(p.name in ph.lots for ph in cfg.phases)]
     asp_txt = _join([f"{_money(p.avg_selling_price)} ({p.name})" for p in used])
     pace_txt = _join([f"{p.absorption_per_month * cfg.absorption_pace_factor:g} per month ({p.name})"
                       for p in used])
     lot_txt = _join([f"{_money(p.lot_value)} ({p.name})" for p in used])
-    ovl, etr = cfg.overlapping_rate, cfg.effective_pid_rate
-    total_rate = ovl + etr
+    ovl, etr, tirz, net_rate = cfg.overlapping_rate, cfg.effective_pid_rate, cfg.tirz_rate, cfg.net_pid_rate
+    total_rate = ovl + net_rate
     within = total_rate <= cfg.max_total_tax_rate + 1e-6
     rate_src = ("set at the room remaining under the city&rsquo;s maximum total tax rate"
                 if cfg.pid_rate_method.lower().startswith("overlap") else "provided for the analysis")
@@ -208,11 +214,14 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
              if not cfg.inflation_asp else
              f"Home prices escalate at {cfg.inflation_asp:.1%} annually beginning in {cfg.inflation_start}.")
     a.append(f"An equivalent tax rate of <strong>${etr:.4f}</strong> per $100 of value ({rate_src}) sets each lot&rsquo;s "
-             f"gross annual installment at its average selling price &divide; 100 &times; the rate. With overlapping "
-             f"taxes of ${ovl:.4f}, the total tax rate is ${total_rate:.4f} per $100, "
+             f"gross annual installment at its average selling price &divide; 100 &times; the rate"
+             + (f". A TIRZ contribution of ${tirz:.4f} per $100 from the city&rsquo;s tax increment is credited "
+                f"against each installment, so homeowners pay a net rate of <strong>${net_rate:.4f}</strong>; the "
+                f"bonds are sized on the gross installment" if tirz else "")
+             + f". With overlapping taxes of ${ovl:.4f}, the total tax rate is ${total_rate:.4f} per $100, "
              + (f"within the ${cfg.max_total_tax_rate:.4f} maximum." if within else
-                f"<strong>above</strong> the ${cfg.max_total_tax_rate:.4f} maximum &mdash; the rate would need to "
-                f"come down to ${max(0.0, cfg.max_total_tax_rate - ovl):.4f}."))
+                f"<strong>above</strong> the ${cfg.max_total_tax_rate:.4f} maximum &mdash; the net PID rate would need "
+                f"to come down to ${max(0.0, cfg.max_total_tax_rate - ovl):.4f}."))
     a.append(f"An interest rate of {cfg.bond_rate:.2%} is assumed on the bonds; assessments also carry "
              f"{cfg.additional_interest:.2%} of additional interest under &sect;&nbsp;372.018 of the PID Act, which funds "
              f"the Delinquency and Prepayment Reserve (about {cfg.bond_rate + cfg.additional_interest:.2%} all-in, "
@@ -243,8 +252,11 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
               "the par required to fund that area&rsquo;s improvement costs"
               if cfg.size_to_costs.lower().startswith("y") else "",
               f"the par allowed by a {cfg.min_vtl:g}:1 value-to-lien" if cfg.size_to_vtl.lower().startswith("y") else ""]
+    undeliv = ("" if abs(cfg.undelivered_lot_value_pct - 1) < 1e-9 else
+               f", and lots not yet delivered at {cfg.undelivered_lot_value_pct:.0%} of lot value")
     a.append(f"Each series is sized to the lesser of {_join(limits)}. Value-to-lien is measured at bond delivery "
-             f"(closed homes at sales price plus remaining lots at lot value) against a {cfg.min_vtl:g}:1 minimum.")
+             f"(closed homes at sales price, remaining lots at lot value{undeliv}) against a {cfg.min_vtl:g}:1 "
+             f"minimum.")
     a.append("Annual installments are billed with property taxes around October&nbsp;1 and become delinquent after "
              "January&nbsp;31, so each year&rsquo;s collections are in hand before the March&nbsp;1 and "
              "September&nbsp;1 payments.")
@@ -257,13 +269,15 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     avg_assess = sum(la.assessment * n for la, n in las) / n_lots
     net = bm.total_project_fund
     series_label = _join([s.series_label for s in series])
+    tirz_cap = (f" &middot; net of the ${tirz:.4f} TIRZ credit, homeowners pay ${net_rate:.4f} "
+                f"(avg. {_money(avg_gross - wasp / 100 * tirz)} a year)" if tirz else "")
     results_tbl = f"""
 <table class="data" style="width:7.4in">
   <tr><th>Effective Tax Rate</th><th>Avg. Gross Annual Assessment</th>
       <th>Avg. Est. Total Assessment Per Lot</th><th>Est. Net Proceeds to Developer</th></tr>
   <tr><td class="c">${etr:.4f}</td><td class="c">{_money(avg_gross)}</td>
       <td class="c">{_money(avg_assess)}</td><td class="c">{_money(net)}</td></tr>
-  <tr class="sub"><td class="c" colspan="4">{series_label}</td></tr>
+  <tr class="sub"><td class="c" colspan="4">{series_label}{tirz_cap}</td></tr>
 </table>"""
 
     # ── Financing table ────────────────────────────────────────────────────
@@ -322,14 +336,18 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     arows = ""
     for s in series:
         for p, la in s.lot_assessments.items():
+            credit = cfg.tirz_credit(la.product.avg_selling_price)
+            tz = (f"<td>{_money(credit)}</td><td>{_money(max(0.0, la.schedule[0].installment - credit))}</td>"
+                  if tirz else "")
             arows += (f"<tr><td class='l'>{s.series_label}</td><td class='l'>{p}</td>"
                       f"<td>{s.phase.lots[p]:,}</td><td>{_money(la.product.avg_selling_price)}</td>"
                       f"<td>{_money(la.assessment)}</td><td>{_money(la.schedule[0].installment)}</td>"
-                      f"<td class='c'>${la.equivalent_rate:.4f}</td></tr>")
+                      f"<td class='c'>${la.equivalent_rate:.4f}</td>{tz}</tr>")
+    tz_hdr = "<th>TIRZ Credit</th><th>Net Installment</th>" if tirz else ""
     assess_tbl = f"""
 <table class="data">
   <tr><th>Series</th><th>Lot Type</th><th>Lots</th><th>Avg. Selling Price</th>
-      <th>Assessment / Lot</th><th>Annual Installment</th><th>Equivalent Rate</th></tr>
+      <th>Assessment / Lot</th><th>Annual Installment</th><th>Equivalent Rate</th>{tz_hdr}</tr>
   {arows}
 </table>"""
     scaled = [s.series_label for s in series if s.capacity_par and s.par < s.capacity_par - cfg.round_to]
@@ -341,10 +359,12 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     else:
         arows_note = ""
     avg_price = wasp
-    avg_inst = sum(la.schedule[0].installment * n for la, n in las) / n_lots
+    avg_inst = sum(max(0.0, la.schedule[0].installment - cfg.tirz_credit(la.product.avg_selling_price)) * n
+                   for la, n in las) / n_lots
     taxes = avg_price / 100 * ovl
     burden = (f"<p style=\"margin-top:10px\">On an average home of {_money(avg_price)}, the first-year annual "
-              f"installment is {_money(avg_inst)} on an average assessment of {_money(avg_assess)}. With "
+              f"installment{' after the TIRZ credit' if tirz else ''} is {_money(avg_inst)} on an average assessment "
+              f"of {_money(avg_assess)}. With "
               f"{_money(taxes)} of overlapping property taxes, the homeowner&rsquo;s total annual tax and assessment "
               f"bill is <strong>{_money(taxes + avg_inst)}</strong> &mdash; {(taxes + avg_inst) / avg_price:.2%} of "
               f"the home&rsquo;s price. The assessment amortizes over the {cfg.final_mat_yrs}-year term and can be "

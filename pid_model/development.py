@@ -36,27 +36,29 @@ class DevelopmentProjection:
         horizon = start + relativedelta(years=cfg.projection_years)
 
         for prod in cfg.products:
-            # Lots for this product, released by phase in delivery order
+            # Lots of this product released by delivery takedown: FIFO by open month,
+            # then by Lot Delivery table order (same rule as the Excel model)
             queue = sorted(
-                [(ph.lot_delivery + relativedelta(months=cfg.months_lot_to_close),
-                  ph.name, ph.lots.get(prod.name, 0))
-                 for ph in cfg.phases if ph.lots.get(prod.name, 0) > 0],
-                key=lambda t: t[0])
+                [(month_start(d.date + relativedelta(months=cfg.months_lot_to_close)), d.seq, k, ph.name,
+                  d.lots.get(prod.name, 0))
+                 for k, ph in enumerate(cfg.phases) for d in ph.schedule() if d.lots.get(prod.name, 0) > 0],
+                key=lambda t: (t[0], t[1], t[2]))
             if not queue:
                 continue
-            remaining = {name: n for _, name, n in queue}
+            remaining = [n for *_, n in queue]
             carry = 0.0                               # fractional pace carry-over
-            m = month_start(queue[0][0])
-            while m < horizon and sum(remaining.values()) > 0:
+            m = queue[0][0]
+            while m < horizon and sum(remaining) > 0:
                 carry += prod.absorption_per_month * cfg.absorption_pace_factor
                 can_close = int(carry + 1e-9)
-                for open_dt, name, _ in queue:        # oldest open phase first
+                for j, (open_m, _, _, name, _) in enumerate(queue):    # oldest open takedown first
                     if can_close <= 0:
                         break
-                    if month_start(open_dt) <= m and remaining[name] > 0:
-                        n = min(can_close, remaining[name])
-                        self.closings[(name, prod.name)][m] = n
-                        remaining[name] -= n
+                    if open_m <= m and remaining[j] > 0:
+                        n = min(can_close, remaining[j])
+                        book = self.closings[(name, prod.name)]
+                        book[m] = book.get(m, 0) + n
+                        remaining[j] -= n
                         can_close -= n
                         carry -= n
                 # pace does not bank: pace left unused because no lots were open is dropped
@@ -76,15 +78,23 @@ class DevelopmentProjection:
                    if m < as_of)
 
     def phase_value(self, phase_name: str, as_of: date) -> float:
-        """Estimated value of an improvement area: closed homes at ASP plus
-        remaining lots at as-developed lot value."""
+        """Estimated value of an improvement area at ``as_of`` (bond delivery):
+        closed homes at ASP, delivered lots not yet built on at as-developed lot value,
+        and lots not yet delivered at UNDELIVERED_LOT_VALUE_PCT of lot value."""
         ph = next(p for p in self.cfg.phases if p.name == phase_name)
         val = 0.0
         for prod_name, lots in ph.lots.items():
+            lot_value = self.cfg.product(prod_name).lot_value
             homes = self.homes_closed_by(phase_name, prod_name, as_of)
+            delivered = max(ph.delivered_by(prod_name, as_of), homes)
             val += homes * self.asp(prod_name, as_of.year)
-            val += (lots - homes) * self.cfg.product(prod_name).lot_value
+            val += (delivered - homes) * lot_value
+            val += (lots - delivered) * lot_value * self.cfg.undelivered_lot_value_pct
         return val
+
+    def delivered_by_year_end(self, product: str, year: int) -> int:
+        return sum(d.lots.get(product, 0) for ph in self.cfg.phases for d in ph.schedule()
+                   if d.date.year <= year)
 
     def annual_table(self) -> pd.DataFrame:
         """Calendar-year closings and tax-roll AV for the whole district."""
@@ -105,13 +115,12 @@ class DevelopmentProjection:
                 homes_yr_total += n
                 cum_total += cum[prod.name]
                 basis += cum[prod.name] * self.asp(prod.name, yr)
-            # lots delivered but not yet built on, at lot value
+            # lots delivered by year-end but not yet built on, at lot value
             vacant = 0.0
-            for ph in cfg.phases:
-                if ph.lot_delivery.year <= yr:
-                    for prod_name, lots in ph.lots.items():
-                        built = self.homes_closed_by(ph.name, prod_name, date(yr + 1, 1, 1))
-                        vacant += (lots - built) * cfg.product(prod_name).lot_value
+            for prod in cfg.products:
+                vacant += (self.delivered_by_year_end(prod.name, yr) - cum[prod.name]) * prod.lot_value
+            row["Lots Delivered"] = sum(d_lots for ph in cfg.phases for d in ph.schedule()
+                                        for d_lots in d.lots.values() if d.date.year == yr)
             row["Homes Per Year"] = homes_yr_total
             row["Cumulative Homes"] = cum_total
             row["Home Value"] = basis

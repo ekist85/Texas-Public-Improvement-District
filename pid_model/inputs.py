@@ -6,8 +6,9 @@ inputs templates:
 
   Inputs                — col B Title, col C Value (yellow = edit), col D Range Name, col E Notes;
                           navy title, italic instruction line, mid-blue section bands
-  Development Inputs    — PRODUCT SETUP grid (one column per lot type, up to 8) and
-                          IMPROVEMENT AREAS / BOND SERIES table (one row per series, up to 10)
+  Development Inputs    — PRODUCT SETUP grid (one column per lot type, up to 8),
+                          IMPROVEMENT AREAS / BOND SERIES table (one row per series, up to 10) and
+                          LOT DELIVERY table (one row per delivery / takedown, up to 30)
   Overlapping Taxes     — taxing entities and rates; total-rate cap test
   Texas PID Reference   — installment calendar, PID Act provisions, typical city policy items
   Deal Comparables      — recent Texas PID financings (reference only — not read by the model)
@@ -28,7 +29,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from .config import ModelConfig, OverlappingTax, Phase, Product, sample_config
+from .config import LotDelivery, ModelConfig, OverlappingTax, Phase, Product, sample_config
 
 # ── House style (Utah / Colorado / Arizona inputs templates) ─────────────────
 NAVY, MID_BLUE, LIGHT = "1F4E79", "2E6FA3", "D6E4F0"
@@ -87,7 +88,9 @@ INPUT_ROWS: list[tuple] = [
     ("Tax Rate for PID (per $100 of value)", "TAX_RATE_PID", "tax_rate_pid", FMT_RATE,
      "annual installment = ASP / 100 × this rate"),
     ("Maximum Total Tax Rate (per $100 of value)", "MAX_TOTAL_TAX_RATE", "max_total_tax_rate", FMT_RATE,
-     "city PID policy cap: overlapping taxes + PID"),
+     "city PID policy cap: overlapping taxes + net PID rate"),
+    ("TIRZ Rate (per $100 of value)", "TIRZ_RATE", "tirz_rate", FMT_RATE,
+     "city TIRZ increment credited against each installment; 0 = none"),
 
     ("Fees", None, None, None, None),
     ("Costs of Issuance", "COI_FEE", "coi_fee", FMT_PCT, "% of par; legal, MA, trustee, AG, appraisal, SAP"),
@@ -133,6 +136,8 @@ INPUT_ROWS: list[tuple] = [
     ("Months from Lot Delivery to First Closing", "MONTHS_LOT_TO_CLOSE", "months_lot_to_close", None, None),
     ("AV Lag (years)", "AV_LAG_YEARS", "av_lag_years", None, "closing year to tax roll year"),
     ("Projection Horizon (years)", "PROJECTION_YEARS", "projection_years", None, None),
+    ("Value of Undelivered Lots (% of lot value)", "UNDELIVERED_LOT_VALUE_PCT", "undelivered_lot_value_pct", FMT_PCT,
+     "value-to-lien: lots not yet delivered at bond delivery; 100% = as complete"),
 
     ("Homeowner Cost Comparison (PID vs. No PID)", None, None, None, None),
     ("Homeowner Mortgage Rate", "MORTGAGE_RATE", "mortgage_rate", FMT_PCT, None),
@@ -166,6 +171,20 @@ DI_PHASE_FIXED = [("Improvement Area / Series", 24, None),
                   ("CAPI Months (blank = default)", 13, None)]
 DI_LOT_COL0 = 2 + len(DI_PHASE_FIXED)               # G = lots for product 1
 DI_TOTAL_COL = DI_LOT_COL0 + MAX_PRODUCTS           # O = total lots
+
+# Lot Delivery table (below the improvement areas): one row per delivery / takedown
+MAX_DELIVERIES = 30
+DL_HDR_ROW = DI_PHASE_HDR_ROW + MAX_PHASES + 6      # 29
+DL_FIRST_ROW = DL_HDR_ROW + 1                       # 30
+DL_LAST_ROW = DL_HDR_ROW + MAX_DELIVERIES           # 59
+DL_AREA_COL, DL_DATE_COL, DL_LOT_COL0 = 2, 3, 4     # B area, C date, D..K lots by product
+DL_TOTAL_COL = DL_LOT_COL0 + MAX_PRODUCTS           # L
+DL_HEADER = "Improvement Area"
+
+# Overlapping Taxes summary rows (the Excel model links to these)
+OT_END = 5 + MAX_TAXES
+OT_ROW = {"overlap": OT_END, "max": OT_END + 1, "tirz": OT_END + 2, "room": OT_END + 3,
+          "pid": OT_END + 4, "net": OT_END + 5, "total": OT_END + 6, "cap_ok": OT_END + 7}
 
 
 def _title(ws, text: str, sub: str, last_col: int):
@@ -365,16 +384,25 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
     _hdr(di, DI_PHASE_HDR_ROW, DI_TOTAL_COL, "Total Lots")
 
     names = [p.name for p in cfg.products]
+    dA = f"${get_column_letter(DL_AREA_COL)}${DL_FIRST_ROW}:${get_column_letter(DL_AREA_COL)}${DL_LAST_ROW}"
+    dD = f"${get_column_letter(DL_DATE_COL)}${DL_FIRST_ROW}:${get_column_letter(DL_DATE_COL)}${DL_LAST_ROW}"
     for k in range(MAX_PHASES):
         row = DI_PHASE_HDR_ROW + 1 + k
         ph = cfg.phases[k] if k < len(cfg.phases) else None
-        vals = [ph.name, ph.lot_delivery, ph.bond_delivery, ph.improvement_costs, ph.capi_months] \
-            if ph else [None] * 5
+        vals = [ph.name, None, ph.bond_delivery, ph.improvement_costs, ph.capi_months] if ph else [None] * 5
         for j, (v, (_, _, fmt)) in enumerate(zip(vals, DI_PHASE_FIXED)):
+            if j == 1:      # first lot delivery — calculated from the Lot Delivery table
+                c = di.cell(row=row, column=3,
+                            value=f'=IF(OR($B{row}="",COUNTIF({dA},$B{row})=0),"",_xlfn.MINIFS({dD},{dA},$B{row}))')
+                c.font, c.border, c.number_format = F_CALC, BORDER, FMT_DATE
+                c.alignment = Alignment(horizontal="right")
+                continue
             _input_cell(di, row, 2 + j, v, fmt, "left" if j == 0 else "right")
-        for i in range(MAX_PRODUCTS):
-            v = ph.lots.get(names[i]) if (ph and i < len(names)) else None
-            _input_cell(di, row, DI_LOT_COL0 + i, v, FMT_NUM)
+        for i in range(MAX_PRODUCTS):      # lots — calculated from the Lot Delivery table
+            L = get_column_letter(DL_LOT_COL0 + i)
+            c = di.cell(row=row, column=DI_LOT_COL0 + i,
+                        value=f'=IF($B{row}="","",SUMIF({dA},$B{row},${L}${DL_FIRST_ROW}:${L}${DL_LAST_ROW}))')
+            c.font, c.border, c.number_format = F_CALC, BORDER, FMT_NUM
         a, b = get_column_letter(DI_LOT_COL0), get_column_letter(DI_LOT_COL0 + MAX_PRODUCTS - 1)
         t = di.cell(row=row, column=DI_TOTAL_COL, value=f"=SUM({a}{row}:{b}{row})")
         t.font, t.border, t.number_format = F_CALC, BORDER, FMT_NUM
@@ -388,9 +416,53 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
             L = get_column_letter(colx)
             cc.value = f"=SUM({L}{p0}:{L}{p1})"
             cc.font, cc.number_format = F_HDR, FMT_NUM
-    di.cell(row=trow + 2, column=2,
+    di.cell(row=trow + 1, column=2,
             value="Each row is one improvement area financed by its own series of special assessment revenue "
-                  "bonds. Assessments are levied on that area's lots when its bonds are issued.").font = F_NOTE
+                  "bonds; assessments are levied on that area's lots when its bonds are issued. Lot Delivery "
+                  "Date and lots are calculated from the Lot Delivery table below.").font = F_NOTE
+
+    # Lot Delivery table
+    _section(di, DL_HDR_ROW - 1, "LOT DELIVERY  (one row per delivery / takedown; up to 30 — lots by type)",
+             2, DL_TOTAL_COL)
+    _hdr(di, DL_HDR_ROW, DL_AREA_COL, DL_HEADER)
+    _hdr(di, DL_HDR_ROW, DL_DATE_COL, "Delivery Date")
+    for i in range(MAX_PRODUCTS):
+        L = get_column_letter(DI_PROD_FIRST_COL + i)
+        _hdr(di, DL_HDR_ROW, DL_LOT_COL0 + i,
+             f'=IF(\'{DEV_SHEET}\'!{L}{DI_PROD_HDR_ROW + 1}="","Product {i + 1}",'
+             f'\'{DEV_SHEET}\'!{L}{DI_PROD_HDR_ROW + 1})')
+    _hdr(di, DL_HDR_ROW, DL_TOTAL_COL, "Total Lots")
+    di.row_dimensions[DL_HDR_ROW].height = 30
+    rows_out = sorted(((d.seq, ph.name, d) for ph in cfg.phases for d in ph.schedule()), key=lambda t: t[0])
+    dv = DataValidation(type="list", formula1=f"=$B${p0}:$B${p1}", allow_blank=True)
+    di.add_data_validation(dv)
+    for k in range(MAX_DELIVERIES):
+        row = DL_FIRST_ROW + k
+        item = rows_out[k] if k < len(rows_out) else None
+        _input_cell(di, row, DL_AREA_COL, item[1] if item else None, None, "left")
+        dv.add(di.cell(row=row, column=DL_AREA_COL))
+        _input_cell(di, row, DL_DATE_COL, item[2].date if item else None, FMT_DATE)
+        for i in range(MAX_PRODUCTS):
+            v = item[2].lots.get(names[i]) if (item and i < len(names)) else None
+            _input_cell(di, row, DL_LOT_COL0 + i, v or None, FMT_NUM)
+        a, b = get_column_letter(DL_LOT_COL0), get_column_letter(DL_TOTAL_COL - 1)
+        t = di.cell(row=row, column=DL_TOTAL_COL, value=f"=SUM({a}{row}:{b}{row})")
+        t.font, t.border, t.number_format = F_CALC, BORDER, FMT_NUM
+    trow = DL_LAST_ROW + 1
+    c = di.cell(row=trow, column=2, value="Total")
+    c.font, c.fill, c.border = F_HDR, FILL(LIGHT), BORDER
+    for colx in range(3, DL_TOTAL_COL + 1):
+        cc = di.cell(row=trow, column=colx)
+        cc.fill, cc.border = FILL(LIGHT), BORDER
+        if colx >= DL_LOT_COL0:
+            L = get_column_letter(colx)
+            cc.value = f"=SUM({L}{DL_FIRST_ROW}:{L}{DL_LAST_ROW})"
+            cc.font, cc.number_format = F_HDR, FMT_NUM
+    di.cell(row=trow + 1, column=2,
+            value="Pick the improvement area from the list (names on the table above). Lots open for home closings "
+                  "MONTHS_LOT_TO_CLOSE after their delivery date; delivered lots carry their as-developed lot value on "
+                  "the tax roll until the home closes. At bond delivery, lots not yet delivered count at "
+                  "UNDELIVERED_LOT_VALUE_PCT of lot value for value-to-lien.").font = F_NOTE
     di.freeze_panes = "C6"
 
     # Overlapping Taxes ---------------------------------------------------------
@@ -409,15 +481,19 @@ def build_inputs_template(path: Optional[str], cfg: Optional[ModelConfig] = None
         _input_cell(ot, row, 2, t.entity if t else None, None, "left")
         _input_cell(ot, row, 3, t.entity_type if t else None, None, "center")
         _input_cell(ot, row, 4, t.rate if t else None, FMT_RATE)
-    end = 5 + MAX_TAXES
+    end = OT_END
+    R = OT_ROW
     rows = [
         ("Total Overlapping Tax Rate", f"=SUM(D5:D{end - 1})", None),
         ("Maximum Total Tax Rate (Inputs)", "=MAX_TOTAL_TAX_RATE", None),
-        ("Room for PID Equivalent Rate", f"=D{end + 1}-D{end}", "maximum PID rate the cap allows"),
-        ("PID Equivalent Rate in Model",
-         '=IF(PID_RATE_METHOD="Input",TAX_RATE_PID,MAX(0,D{0}))'.format(end + 2), None),
-        ("Total Tax Rate incl. PID", f"=D{end}+D{end + 3}", None),
-        ("Within Cap?", f'=IF(D{end + 4}<=D{end + 1}+0.00001,"Yes","No — exceeds cap")', None),
+        ("TIRZ Rate (Inputs)", "=TIRZ_RATE", "credited against each installment"),
+        ("Room for PID Equivalent Rate (gross)", f"=D{R['max']}-D{R['overlap']}+D{R['tirz']}",
+         "cap less overlapping taxes, plus the TIRZ credit"),
+        ("PID Equivalent Rate in Model (gross)",
+         f'=IF(PID_RATE_METHOD="Input",TAX_RATE_PID,MAX(0,D{R["room"]}))', "sets the installment; sizes the bonds"),
+        ("Net PID Rate to Homeowner", f"=MAX(0,D{R['pid']}-D{R['tirz']})", "gross rate less the TIRZ credit"),
+        ("Total Tax Rate incl. PID (net)", f"=D{R['overlap']}+D{R['net']}", None),
+        ("Within Cap?", f'=IF(D{R["total"]}<=D{R["max"]}+0.00001,"Yes","No — exceeds cap")', None),
     ]
     for j, (lab, f, note) in enumerate(rows):
         row = end + j
@@ -533,28 +609,56 @@ def load_inputs(path: str) -> ModelConfig:
                                     float(g(3) or 0))))
     cfg.products = [p for _, p in products]
 
-    # Phases
-    phases = []
+    # Improvement areas, and their lots from the Lot Delivery table
+    areas = []
     for k in range(MAX_PHASES):
         row = DI_PHASE_HDR_ROW + 1 + k
         name = di.cell(row=row, column=2).value
         if not name:
             continue
-        lots = {}
-        for i, p in products:
-            n = di.cell(row=row, column=DI_LOT_COL0 + i).value
-            if n:
-                lots[p.name] = int(n)
-        if not lots:
-            continue
         capi = di.cell(row=row, column=6).value
-        phases.append(Phase(
-            str(name).strip(),
-            _to_date(di.cell(row=row, column=3).value),
-            _to_date(di.cell(row=row, column=4).value),
-            lots,
-            float(di.cell(row=row, column=5).value or 0),
-            int(capi) if capi not in (None, "") else None))
+        areas.append((str(name).strip(), row, _to_date(di.cell(row=row, column=4).value),
+                      float(di.cell(row=row, column=5).value or 0),
+                      int(capi) if capi not in (None, "") else None))
+    has_table = str(di.cell(row=DL_HDR_ROW, column=DL_AREA_COL).value or "").strip() == DL_HEADER
+    phases = []
+    if has_table:
+        by_area: dict[str, list[LotDelivery]] = {}
+        unknown = set()
+        names_ok = {a[0] for a in areas}
+        for k in range(MAX_DELIVERIES):
+            row = DL_FIRST_ROW + k
+            area = di.cell(row=row, column=DL_AREA_COL).value
+            lots = {}
+            for i, p in products:
+                n = di.cell(row=row, column=DL_LOT_COL0 + i).value
+                if n:
+                    lots[p.name] = int(n)
+            if not lots:
+                continue
+            area = str(area or "").strip()
+            d = _to_date(di.cell(row=row, column=DL_DATE_COL).value)
+            if area not in names_ok:
+                unknown.add(area or f"(blank, row {row})")
+                continue
+            if d is None:
+                raise ValueError(f"Lot Delivery row {row} ({area}): delivery date is required.")
+            by_area.setdefault(area, []).append(LotDelivery(d, lots, k))
+        if unknown:
+            raise ValueError("Lot Delivery rows name improvement areas that are not on the table above: "
+                             + ", ".join(sorted(unknown)))
+        for name, _, bond, costs, capi in areas:
+            if by_area.get(name):
+                phases.append(Phase.from_deliveries(name, bond, by_area[name], costs, capi))
+    else:                                           # older files: lots and one delivery date per area
+        for name, row, bond, costs, capi in areas:
+            lots = {}
+            for i, p in products:
+                n = di.cell(row=row, column=DI_LOT_COL0 + i).value
+                if n:
+                    lots[p.name] = int(n)
+            if lots:
+                phases.append(Phase(name, _to_date(di.cell(row=row, column=3).value), bond, lots, costs, capi))
     cfg.phases = phases
 
     # Overlapping taxes

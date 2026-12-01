@@ -33,17 +33,49 @@ class Product:
 
 
 @dataclass
+class LotDelivery:
+    """One row of the Lot Delivery table: lots of each type finished on one date."""
+    date: date
+    lots: dict[str, int]
+    seq: int = 0                      # row order on the inputs table (FIFO tie-break)
+
+
+@dataclass
 class Phase:
     """One improvement area / bond series.
 
     lots: {product name: number of lots in this improvement area}
+    deliveries: the area's rows from the Lot Delivery table.  When empty, all of the
+    area's lots are treated as delivered on ``lot_delivery`` (older inputs files).
+    ``lots`` and ``lot_delivery`` always hold the totals / first date.
     """
     name: str
-    lot_delivery: date                # date lots are finished / delivered
+    lot_delivery: date                # first date lots are finished / delivered
     bond_delivery: date               # date this series of bonds closes
     lots: dict[str, int]
     improvement_costs: float          # authorized improvement costs allocable to the area
     capi_months: Optional[int] = None  # override of CAPI_PERIOD for this series
+    deliveries: list[LotDelivery] = field(default_factory=list)
+
+    def schedule(self) -> list[LotDelivery]:
+        """Delivery tranches for this area (falls back to one delivery of all lots)."""
+        if self.deliveries:
+            return self.deliveries
+        return [LotDelivery(self.lot_delivery, dict(self.lots), 0)]
+
+    def delivered_by(self, product: str, as_of: date) -> int:
+        """Lots of ``product`` delivered on or before ``as_of``."""
+        return sum(d.lots.get(product, 0) for d in self.schedule() if d.date <= as_of)
+
+    @classmethod
+    def from_deliveries(cls, name: str, bond_delivery: date, deliveries: list[LotDelivery],
+                        improvement_costs: float, capi_months: Optional[int] = None) -> "Phase":
+        lots: dict[str, int] = {}
+        for d in deliveries:
+            for p, n in d.lots.items():
+                lots[p] = lots.get(p, 0) + n
+        return cls(name, min(d.date for d in deliveries), bond_delivery, lots, improvement_costs,
+                   capi_months, list(deliveries))
 
 
 @dataclass
@@ -74,6 +106,7 @@ class ModelConfig:
     pid_rate_method: str = "Input"        # PID_RATE_METHOD  ("Input" | "Overlapping Cap")
     tax_rate_pid: float = 0.90            # TAX_RATE_PID
     max_total_tax_rate: float = 3.00      # MAX_TOTAL_TAX_RATE (overlapping + PID cap)
+    tirz_rate: float = 0.0                # TIRZ_RATE (per $100; city increment credited to installments)
 
     # Fees (as % of par unless noted)
     coi_fee: float = 0.035                # COI_FEE
@@ -108,6 +141,7 @@ class ModelConfig:
     inflation_start: int = 2027           # INFLATION_START (calendar year)
     months_lot_to_close: int = 6          # MONTHS_LOT_TO_CLOSE (lot delivery → first closing)
     absorption_pace_factor: float = 1.0   # ABSORPTION_PACE_FACTOR (stress: 100% = base pace)
+    undelivered_lot_value_pct: float = 1.0  # UNDELIVERED_LOT_VALUE_PCT (VTL: undelivered lots, % of lot value)
     av_lag_years: int = 1                 # AV_LAG_YEARS (closing year → tax roll year)
     projection_years: int = 40            # PROJECTION_YEARS
 
@@ -129,10 +163,22 @@ class ModelConfig:
 
     @property
     def effective_pid_rate(self) -> float:
-        """PID equivalent tax rate actually used for installments."""
+        """Gross PID equivalent tax rate — sets the annual installment and sizes the bonds.
+
+        Under the Overlapping Cap method the homeowner's net rate (gross less the TIRZ
+        credit) is held to the cap, so the gross rate = cap − overlapping + TIRZ."""
         if self.pid_rate_method.strip().lower().startswith("overlap"):
-            return max(0.0, self.max_total_tax_rate - self.overlapping_rate)
+            return max(0.0, self.max_total_tax_rate - self.overlapping_rate + self.tirz_rate)
         return self.tax_rate_pid
+
+    @property
+    def net_pid_rate(self) -> float:
+        """Equivalent rate the homeowner pays after the TIRZ credit."""
+        return max(0.0, self.effective_pid_rate - self.tirz_rate)
+
+    def tirz_credit(self, asp: float) -> float:
+        """Annual TIRZ credit against one lot's installment (capped at the gross installment)."""
+        return min(asp / 100 * self.tirz_rate, asp / 100 * self.effective_pid_rate)
 
     @property
     def sizing_rate(self) -> float:
@@ -151,17 +197,19 @@ class ModelConfig:
 
 
 def sample_config() -> ModelConfig:
-    """Illustrative two-phase, two-product project (generic — no client data)."""
+    """Illustrative two-area, two-product project (generic — no client data).
+    Improvement Area #2 is delivered in two takedowns, the second after its bonds close."""
     cfg = ModelConfig(analysis_date=date(2026, 11, 9))
     cfg.products = [
         Product("40' Lots", 450_000, 90_000, 2.0),
         Product("50' Lots", 525_000, 105_000, 2.0),
     ]
     cfg.phases = [
-        Phase("Improvement Area #1", date(2028, 6, 1), date(2028, 9, 1),
-              {"40' Lots": 30, "50' Lots": 22}, 1_900_000),
-        Phase("Improvement Area #2", date(2029, 6, 1), date(2029, 9, 1),
-              {"40' Lots": 30, "50' Lots": 21}, 2_500_000),
+        Phase.from_deliveries("Improvement Area #1", date(2028, 9, 1),
+                              [LotDelivery(date(2028, 6, 1), {"40' Lots": 30, "50' Lots": 22}, 0)], 1_900_000),
+        Phase.from_deliveries("Improvement Area #2", date(2029, 9, 1),
+                              [LotDelivery(date(2029, 6, 1), {"40' Lots": 15, "50' Lots": 11}, 1),
+                               LotDelivery(date(2030, 1, 1), {"40' Lots": 15, "50' Lots": 10}, 2)], 2_500_000),
     ]
     cfg.overlapping_taxes = [
         OverlappingTax("City", "City", 0.4500),

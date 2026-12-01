@@ -39,18 +39,22 @@ Range Name / Notes columns, mid-blue section bands, yellow input cells).
 
 | Sheet | What goes there |
 |---|---|
-| **Inputs** | Basic inputs incl. the memo addressee (developer, address, city/state/zip, salutation, date the developer's information was received); equivalent tax rate; fees; structuring (coupon, additional interest, CAPI, maturity, reserve method, VTL minimum, sizing switches); stress testing (home sales pace %); development & valuation; homeowner comparison. |
-| **Development Inputs** | PRODUCT SETUP grid (one column per lot type: name, base ASP, as-developed lot value, pacing per month; total units calculated) and IMPROVEMENT AREAS / BOND SERIES (one row per series: lot delivery, bond delivery, improvement costs, CAPI override, lots by lot type). |
+| **Inputs** | Basic inputs incl. the memo addressee (developer, address, city/state/zip, salutation, date the developer's information was received); equivalent tax rate and TIRZ rate; fees; structuring (coupon, additional interest, CAPI, maturity, reserve method, VTL minimum, sizing switches); stress testing (home sales pace %); development & valuation (incl. value of undelivered lots for value-to-lien); homeowner comparison. |
+| **Development Inputs** | PRODUCT SETUP grid (one column per lot type: name, base ASP, as-developed lot value, pacing per month; total units calculated); IMPROVEMENT AREAS / BOND SERIES (one row per series: bond delivery, improvement costs, CAPI override — first lot delivery and lots by type are calculated); and LOT DELIVERY (one row per delivery / takedown, up to 30: improvement area, delivery date, lots by type). |
 | **Overlapping Taxes** | Taxing entities and rates; shows room under the city's total-rate cap. |
 | **Texas PID Reference** | Annual installment calendar, key PID Act provisions and typical city PID policy items (reference only). |
 | **Deal Comparables** | Recent Texas PID financings for reference (not read by the model). |
 
-Inputs files built before the rename (with a "Developer Information" tab) still load.
+Older inputs files (a "Developer Information" tab, or lots entered directly on the improvement-area rows with
+one delivery date per area) still load — each area is treated as a single delivery.
 
 ## Methodology
 
 1. **Annual installment per lot** = ASP / 100 × PID equivalent tax rate (or the room left under
-   the overlapping-tax cap).
+   the overlapping-tax cap). A **TIRZ rate** credits the city's tax increment (ASP / 100 × TIRZ rate)
+   against each installment: bonds are sized on the gross installment, homeowners pay the net, and the
+   net rate is what is tested against the total-tax-rate cap (under the cap method, gross = cap −
+   overlapping + TIRZ).
 2. **Maximum assessment per lot** = PV of (installment − administrative expenses) at
    coupon + 0.50% additional interest (+ optional sizing haircut). Each installment pays admin,
    additional interest (to the Delinquency & Prepayment Reserve), interest and principal.
@@ -60,8 +64,12 @@ Inputs files built before the rename (with a "Developer Information" tab) still 
    assessment amortization; capitalized interest through the CAPI period.
 5. **Sources & uses**: Project Fund (developer reimbursement) is the residual after the reserve fund,
    D&P reserve, CAPI, administrative fund, city fee, underwriter's discount and costs of issuance.
-6. **Tests**: overlapping tax rate vs. cap, value-to-lien at delivery, annual P&I coverage.
-7. **Homeowner Cost Comparison**: PID vs. no-PID annual cost, down payment and home price per lot type.
+6. **Lot deliveries** drive the development: each delivery's lots open for closings MONTHS_LOT_TO_CLOSE
+   later (first-in, first-out by open month, then table order); delivered, unbuilt lots carry their lot
+   value on the tax roll; at bond delivery, closed homes count at ASP, delivered lots at lot value and
+   lots not yet delivered at UNDELIVERED_LOT_VALUE_PCT of lot value (value-to-lien).
+7. **Tests**: overlapping tax rate (net of TIRZ) vs. cap, value-to-lien at delivery, annual P&I coverage.
+8. **Homeowner Cost Comparison**: PID (net of TIRZ) vs. no-PID annual cost, down payment and home price per lot type.
 
 Administrative expenses can be a fixed amount per lot, a fixed amount per bond series (e.g. the
 city's annual PID administration, spread across that series' lots), or both.
@@ -85,13 +93,15 @@ Validation:
 | Annual Installments | per-lot schedule — pick a series (1–10) and lot type (1–8) |
 | Project and PID Rev Analysis · Tax Rate and VTL Tests · Homeowner Cost Comparison | as in the Python report |
 | Series 1 … Series 10 | each improvement area's full calculation: capacity, sizing, annual bond and installment schedule, reserve, CAPI, sources & uses |
-| Absorption | monthly lots-open and closings engine (40-year horizon) |
+| Absorption | one row per lot delivery (open month, FIFO queue, homes closed before the area's bond delivery) and the monthly lots-open / closings engine (40-year horizon) |
 
 Reconciliation: run on the same workbook, Python and Excel agree to the cent on par, every
 sources-and-uses line, per-lot assessments and installments, value at delivery, and every
 bond-year debt service — tested on the sample and on a three-series stress case (three lot types,
-fractional pace, 80% pace stress, 3% inflation, overlapping-cap rate, per-series admin,
-lesser-of-3 reserve, VTL cap binding, CAPI override, October delivery).
+fractional pace, 80% pace stress, 3% inflation, overlapping-cap rate with a $0.18 TIRZ, per-series
+admin, lesser-of-3 reserve, VTL cap binding, CAPI override, October delivery, and six lot deliveries
+entered out of order — multiple takedowns per area, same-month ties, and a takedown after its area's
+bond delivery valued at 60%).
 
 ## Outputs (`output/`)
 

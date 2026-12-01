@@ -31,7 +31,9 @@ from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from .config import ModelConfig, sample_config
-from .inputs import (DI_PHASE_HDR_ROW, DI_PROD_FIRST_COL, DI_PROD_HDR_ROW, MAX_PHASES,
+from .inputs import (DL_AREA_COL, DL_DATE_COL, DL_FIRST_ROW, DL_LAST_ROW, DL_LOT_COL0, DL_TOTAL_COL,
+                     MAX_DELIVERIES, OT_ROW,
+                     DI_PHASE_HDR_ROW, DI_PROD_FIRST_COL, DI_PROD_HDR_ROW, MAX_PHASES,
                      MAX_PRODUCTS, MAX_TAXES, build_inputs_template)
 from .report import (_BLUE_FILL, _BODY_FONT, _BOLD_FONT, _BORDER, _CENTER, _FMT_DATE, _FMT_DOLLAR,
                      _FMT_DOLLAR2, _FMT_NUM, _FMT_PCT, _FMT_RATE, _FMT_X, _GRAY_FILL, _GREEN_FILL,
@@ -70,7 +72,7 @@ R_NUM, R_AREA, R_ACTIVE, R_LABEL, R_LOTDEL, R_BONDDEL, R_COSTS, R_CAPIM, R_CAPIE
 R_FP, R_FINAL, R_N, R_RS, R_K, R_LASTCAPI, R_FPX, R_FINX = range(15, 23)
 P_HDR = 25
 P_NAME, P_LOTS, P_ASP, P_LOTVAL, P_GROSS, P_SHARE, P_ADMIN1, P_CAP, P_CAPTOT, P_ASSESS, \
-    P_HOMES, P_VALUE, P_INST1, P_ETR = range(26, 40)
+    P_HOMES, P_VALUE, P_INST1, P_ETR, P_DELIV = range(26, 41)
 Z_HDR = 42
 Z_CAPPAR, Z_VALUE, Z_VTLPAR, Z_LIMIT, Z_USEPCT, Z_COSTPAR, Z_PAR, Z_BIND, Z_SCALE, Z_VTL, \
     Z_URES, Z_UCAPI = range(43, 55)
@@ -108,24 +110,33 @@ def _title(ws, line3: str, last_col: int):
 
 
 # ── Absorption ───────────────────────────────────────────────────────────────
-AB_PH0, AB_M0, AB_NM = 7, 21, 480                  # phase rows 7-16; months start row 21
+ND = MAX_DELIVERIES
+AB_T0 = 7                                          # delivery rows 7-36 (one per Lot Delivery row)
+AB_T1 = AB_T0 + ND - 1
+AB_M0, AB_NM = AB_T1 + 5, 480                      # monthly schedule starts row 41
 AB_M1 = AB_M0 + AB_NM - 1
-AB_LOTS0 = 6                                       # F..M lots by product
-AB_EARLY0 = 15                                     # O..V lots in earlier-opening areas
-AB_HOMES0 = 24                                     # X..AE homes closed before bond delivery
-AB_AVAIL0 = 3                                      # monthly: C..J lots available
+AB_AREA, AB_OPEN, AB_BOND, AB_DYR, AB_DDATE = 3, 4, 5, 6, 7   # C area #, D open month, E bond date, F yr, G date
+AB_LOTS0 = 8                                       # H..O lots by product
+AB_EARLY0 = 16                                     # P..W lots ahead in the FIFO queue
+AB_HOMES0 = 24                                     # X..AE homes closed before the area's bond delivery
+AB_AVAIL0 = 3                                      # monthly: C..J lots open
 AB_CUM0 = 11                                       # monthly: K..R cumulative closings
 
 
+def _ab_rng(col: int) -> str:
+    return f"${CL(col)}${AB_T0}:${CL(col)}${AB_T1}"
+
+
 def _absorption(ws):
-    _title(ws, "Absorption — Lots Available and Home Closings (Monthly)", AB_HOMES0 + NP - 1)
+    _title(ws, "Absorption — Lot Deliveries, Lots Open and Home Closings (Monthly)", AB_HOMES0 + NP - 1)
     ws.column_dimensions["A"].width = 11
     ws.column_dimensions["B"].width = 26
     for c in range(3, AB_HOMES0 + NP):
         ws.column_dimensions[CL(c)].width = 10
-    _section(ws, 5, "Improvement areas: open month (lot delivery + MONTHS_LOT_TO_CLOSE), lots by product, "
-                    "lots ahead in the FIFO queue, and homes closed before bond delivery", 1, AB_HOMES0 + NP - 1)
-    heads = {1: "#", 2: "Improvement Area", 3: "Open Month", 4: "Bond Delivery", 5: "Lot Delivery Yr"}
+    _section(ws, 5, "Lot deliveries (one row per Lot Delivery row): open month = delivery + MONTHS_LOT_TO_CLOSE; "
+                    "lots ahead in the FIFO queue; homes closed before the area's bond delivery", 1, AB_HOMES0 + NP - 1)
+    heads = {1: "#", 2: "Improvement Area", AB_AREA: "Area #", AB_OPEN: "Open Month", AB_BOND: "Area Bond Delivery",
+             AB_DYR: "Delivery Yr", AB_DDATE: "Delivery Date"}
     for p in range(1, NP + 1):
         heads[AB_LOTS0 + p - 1] = f"Lots P{p}"
         heads[AB_EARLY0 + p - 1] = f"Ahead P{p}"
@@ -133,30 +144,36 @@ def _absorption(ws):
     ws.row_dimensions[6].height = 30
     for c, h in heads.items():
         _hdr(ws, 6, c, h)
-    opn = f"$C${AB_PH0}:$C${AB_PH0 + NS - 1}"
+    opn = _ab_rng(AB_OPEN)
     months = f"$A${AB_M0}:$A${AB_M1}"
-    for i in range(NS):
-        r, dr = AB_PH0 + i, PH0 + i
+    areas = f"{DI}!$B${PH0}:$B${PH1}"
+    a0, a1 = CL(DL_LOT_COL0), CL(DL_TOTAL_COL - 1)
+    for i in range(ND):
+        r, dr = AB_T0 + i, DL_FIRST_ROW + i
         f = _band(i)
+        ar = f"{DI}!${CL(DL_AREA_COL)}${dr}"
+        dd = f"{DI}!${CL(DL_DATE_COL)}${dr}"
         _cell(ws, r, 1, i + 1, fill=f, align=_CENTER)
-        _cell(ws, r, 2, f'=IF({DI}!$B${dr}="","",{DI}!$B${dr})', fill=f, align=_LEFT)
-        _cell(ws, r, 3, f'=IF($B{r}="",DATE(2999,1,1),DATE(YEAR(EDATE({DI}!$C${dr},MONTHS_LOT_TO_CLOSE)),'
-                        f'MONTH(EDATE({DI}!$C${dr},MONTHS_LOT_TO_CLOSE)),1))', _FMT_DATE, f)
-        _cell(ws, r, 4, f'=IF($B{r}="",DATE(2999,1,1),{DI}!$D${dr})', _FMT_DATE, f)
-        _cell(ws, r, 5, f'=IF($B{r}="",9999,YEAR({DI}!$C${dr}))', "0", f)
+        _cell(ws, r, 2, f'=IF(OR({ar}="",SUM({DI}!${a0}${dr}:${a1}${dr})=0),"",{ar})', fill=f, align=_LEFT)
+        _cell(ws, r, AB_AREA, f'=IF(OR($B{r}="",{dd}=""),0,IFERROR(MATCH($B{r},{areas},0),0))', "0", f)
+        _cell(ws, r, AB_DDATE, f"=IF($C{r}=0,DATE(2999,1,1),{dd})", _FMT_DATE, f)
+        _cell(ws, r, AB_OPEN, f"=IF($C{r}=0,DATE(2999,1,1),DATE(YEAR(EDATE($G{r},MONTHS_LOT_TO_CLOSE)),"
+                              f"MONTH(EDATE($G{r},MONTHS_LOT_TO_CLOSE)),1))", _FMT_DATE, f)
+        _cell(ws, r, AB_BOND, f"=IF($C{r}=0,DATE(2999,1,1),INDEX({DI}!$D${PH0}:$D${PH1},$C{r}))", _FMT_DATE, f)
+        _cell(ws, r, AB_DYR, f"=IF($C{r}=0,9999,YEAR($G{r}))", "0", f)
         for p in range(1, NP + 1):
             lc = CL(AB_LOTS0 + p - 1)
-            _cell(ws, r, AB_LOTS0 + p - 1, f'=IF($B{r}="",0,N({DI}!{lcol(p)}{dr}))', _FMT_NUM, f)
-            lots = f"{lc}${AB_PH0}:{lc}${AB_PH0 + NS - 1}"
+            _cell(ws, r, AB_LOTS0 + p - 1, f"=IF($C{r}=0,0,N({DI}!{CL(DL_LOT_COL0 + p - 1)}{dr}))", _FMT_NUM, f)
+            lots = _ab_rng(AB_LOTS0 + p - 1)
             _cell(ws, r, AB_EARLY0 + p - 1,
-                  f"=SUMPRODUCT((({opn}<$C{r})+({opn}=$C{r})*(ROW({opn})<ROW($C{r})))*{lots})", _FMT_NUM, f)
+                  f"=SUMPRODUCT((({opn}<$D{r})+({opn}=$D{r})*(ROW({opn})<ROW($D{r})))*{lots})", _FMT_NUM, f)
             cum = f"{CL(AB_CUM0 + p - 1)}${AB_M0}:{CL(AB_CUM0 + p - 1)}${AB_M1}"
-            before = (f"IFERROR(INT(INDEX({cum},MATCH(EDATE(DATE(YEAR($D{r}),MONTH($D{r}),1),"
-                      f"IF(DAY($D{r})>1,0,-1)),{months},1))),0)")
+            before = (f"IFERROR(INT(INDEX({cum},MATCH(EDATE(DATE(YEAR($E{r}),MONTH($E{r}),1),"
+                      f"IF(DAY($E{r})>1,0,-1)),{months},1))),0)")
             _cell(ws, r, AB_HOMES0 + p - 1,
-                  f'=IF($B{r}="",0,MIN({lc}{r},MAX(0,{before}-{CL(AB_EARLY0 + p - 1)}{r})))', _FMT_NUM, f)
+                  f"=IF($C{r}=0,0,MIN({lc}{r},MAX(0,{before}-{CL(AB_EARLY0 + p - 1)}{r})))", _FMT_NUM, f)
 
-    _section(ws, AB_M0 - 2, "Monthly schedule — lots available (opened) and cumulative closings by product "
+    _section(ws, AB_M0 - 2, "Monthly schedule — lots open and cumulative closings by product "
                             "(pace does not bank while no lots are open)", 1, AB_CUM0 + NP - 1)
     _hdr(ws, AB_M0 - 1, 1, "Month")
     _hdr(ws, AB_M0 - 1, 2, "Year")
@@ -168,14 +185,13 @@ def _absorption(ws):
         _cell(ws, r, 1, f"=MIN({opn})" if i == 0 else f"=EDATE(A{r - 1},1)", _FMT_DATE)
         _cell(ws, r, 2, f"=YEAR(A{r})", "0", align=_CENTER)
         for p in range(1, NP + 1):
-            lc = CL(AB_LOTS0 + p - 1)
             av = CL(AB_AVAIL0 + p - 1)
             _cell(ws, r, AB_AVAIL0 + p - 1,
-                  f"=SUMPRODUCT(({opn}<=$A{r})*{lc}${AB_PH0}:{lc}${AB_PH0 + NS - 1})", _FMT_NUM)
+                  f"=SUMPRODUCT(({opn}<=$A{r})*{_ab_rng(AB_LOTS0 + p - 1)})", _FMT_NUM)
             prev = "0" if i == 0 else f"{CL(AB_CUM0 + p - 1)}{r - 1}"
             _cell(ws, r, AB_CUM0 + p - 1,
                   f"=MIN({av}{r},{prev}+N({DI}!{pcol(p)}${PROD_ROW['pace']})*ABSORPTION_PACE_FACTOR)", "#,##0.0")
-    ws.freeze_panes = f"C{AB_M0}"
+    ws.freeze_panes = f"C{AB_T0}"
 
 
 # ── Series sheets ────────────────────────────────────────────────────────────
@@ -194,7 +210,8 @@ def _series(ws, k: int):
         (R_ACTIVE, "Active (1 = yes)", f'=IF(OR(C{R_AREA}="",$K${P_LOTS}=0),0,1)', "0"),
         (R_LABEL, "Series Label", f'=IF(C{R_ACTIVE}=0,"Series {k} (not used)","Series "&YEAR(C{R_BONDDEL}))',
          None),
-        (R_LOTDEL, "Lot Delivery", f'=IF(C{R_AREA}="",DATE(2000,6,1),{DI}!$C${dr})', _FMT_DATE),
+        (R_LOTDEL, "First Lot Delivery", f'=IF(OR(C{R_AREA}="",{DI}!$C${dr}=""),DATE(2000,6,1),{DI}!$C${dr})',
+         _FMT_DATE),
         (R_BONDDEL, "Bond Delivery (Dated Date)", f'=IF(C{R_AREA}="",DATE(2000,9,1),{DI}!$D${dr})', _FMT_DATE),
         (R_COSTS, "Improvement Costs", f"=N({DI}!$E${dr})", _FMT_DOLLAR),
         (R_CAPIM, "Capitalized Interest (months)", f'=IF({DI}!$F${dr}="",CAPI_PERIOD,{DI}!$F${dr})', "0"),
@@ -245,17 +262,22 @@ def _series(ws, k: int):
         (P_CAPTOT, "Total Assessment Capacity", lambda c, p: f"={c}{P_LOTS}*{c}{P_CAP}", _FMT_DOLLAR, "sum"),
         (P_ASSESS, "Assessment Levied per Lot", lambda c, p: f"={c}{P_CAP}*{K}{Z_SCALE}", _FMT_DOLLAR2, None),
         (P_HOMES, "Homes Closed before Bond Delivery",
-         lambda c, p: f"=INDEX({AB}!{CL(AB_HOMES0 + p - 1)}${AB_PH0}:{CL(AB_HOMES0 + p - 1)}${AB_PH0 + NS - 1},{K}{R_NUM})",
+         lambda c, p: f"=SUMIF({AB}!{_ab_rng(AB_AREA)},{K}{R_NUM},{AB}!{_ab_rng(AB_HOMES0 + p - 1)})",
          _FMT_NUM, "sum"),
         (P_VALUE, "Estimated Value at Bond Delivery",
          lambda c, p: f"={c}{P_HOMES}*{c}{P_ASP}*{INFL.format(y=f'YEAR({K}{R_BONDDEL})')}"
-                      f"+({c}{P_LOTS}-{c}{P_HOMES})*{c}{P_LOTVAL}", _FMT_DOLLAR, "sum"),
+                      f"+(MAX({c}{P_DELIV},{c}{P_HOMES})-{c}{P_HOMES})*{c}{P_LOTVAL}"
+                      f"+({c}{P_LOTS}-MAX({c}{P_DELIV},{c}{P_HOMES}))*{c}{P_LOTVAL}*UNDELIVERED_LOT_VALUE_PCT",
+         _FMT_DOLLAR, "sum"),
         (P_INST1, "First Annual Installment",
          lambda c, p: (f'=IF({c}{P_LOTS}=0,"",{K}{Z_SCALE}*{K}{R_K}*MAX(0,{c}{P_GROSS}-{c}{P_ADMIN1})'
                        f"-{c}{P_ASSESS}*{K}{R_RS}+{c}{P_ASSESS}*(BONDRATE+ADDITIONAL_INTEREST)+{c}{P_ADMIN1})"),
          _FMT_DOLLAR2, None),
         (P_ETR, "Equivalent Tax Rate (first year)",
          lambda c, p: f'=IF(OR({c}{P_LOTS}=0,{c}{P_ASP}=0),"",{c}{P_INST1}/{c}{P_ASP}*100)', _FMT_RATE, None),
+        (P_DELIV, "Lots Delivered by Bond Delivery",
+         lambda c, p: (f'=SUMIFS({AB}!{_ab_rng(AB_LOTS0 + p - 1)},{AB}!{_ab_rng(AB_AREA)},{K}{R_NUM},'
+                       f'{AB}!{_ab_rng(AB_DDATE)},"<="&{K}{R_BONDDEL})'), _FMT_NUM, "sum"),
     ]
     for i, (r, lab, fn, fmt, tot) in enumerate(prows):
         f = _band(i)
@@ -488,10 +510,10 @@ ROLL1 = ROLL0 + NS * NP - 1
 def _roll(ws):
     cols = ["Series / Improvement Area", "Lot Type", "Lots", "Average Selling Price", "Assessment Per Lot",
             "Total Assessment", "Assessment / ASP", "First Annual Installment Per Lot", "Equivalent Tax Rate",
-            "Total First-Year Installments"]
+            "Total First-Year Installments", "TIRZ Credit Per Lot", "Net First-Year Installment Per Lot"]
     _title(ws, "Assessment Roll Summary", len(cols))
     ws.row_dimensions[5].height = 40
-    for i, (h, w) in enumerate(zip(cols, [36, 16, 8, 14, 14, 16, 12, 14, 12, 16])):
+    for i, (h, w) in enumerate(zip(cols, [36, 16, 8, 14, 14, 16, 12, 14, 12, 16, 13, 15])):
         _hdr(ws, 5, 1 + i, h, w)
     i = 0
     for k in range(1, NS + 1):
@@ -512,18 +534,21 @@ def _roll(ws):
                 (f'=IF({on},"",{sh}!${c}${P_INST1})', _FMT_DOLLAR, _RIGHT),
                 (f'=IF({on},"",{sh}!${c}${P_ETR})', _FMT_RATE, _RIGHT),
                 (f'=IF({on},"",C{r}*H{r})', _FMT_DOLLAR, _RIGHT),
+                (f'=IF({on},"",MIN(D{r}/100*TIRZ_RATE,D{r}/100*PID_RATE))', _FMT_DOLLAR, _RIGHT),
+                (f'=IF({on},"",MAX(0,H{r}-K{r}))', _FMT_DOLLAR, _RIGHT),
             ]
             for j, (v, fmt, al) in enumerate(vals):
                 _cell(ws, r, 1 + j, v, fmt, f, align=al)
             i += 1
     tr = ROLL1 + 1
     _cell(ws, tr, 1, "Total", fill=_TOTAL_FILL, font=_TOTAL_FONT, align=_LEFT)
-    for c in range(2, 11):
+    for c in range(2, 13):
         s = c in (3, 6, 10)
         _cell(ws, tr, c, f"=SUM({CL(c)}{ROLL0}:{CL(c)}{ROLL1})" if s else None,
               (_FMT_NUM if c == 3 else _FMT_DOLLAR) if s else None, _TOTAL_FILL, _TOTAL_FONT)
     ws.cell(row=tr + 2, column=1, value="Blank rows are unused lot types / series. Total assessment ties to par "
-            "by series; every lot type carries the same equivalent tax rate.").font = _NOTE_FONT
+            "by series; every lot type carries the same equivalent tax rate. TIRZ credit = ASP / 100 x TIRZ_RATE "
+            "(the city's increment credited against each installment).").font = _NOTE_FONT
     ws.freeze_panes = "C6"
 
 
@@ -597,13 +622,13 @@ def _project(ws):
                                     f"{DI}!{pcol(p)}${PROD_ROW['name']})&\" Homes\"" for p in range(1, NP + 1)]
             + [f"=IF({DI}!{pcol(p)}${PROD_ROW['name']}=\"\",\"Product {p}\","
                f"{DI}!{pcol(p)}${PROD_ROW['name']})&\" Cumulative\"" for p in range(1, NP + 1)]
-            + ["Homes Per Year", "Cumulative Homes", "Home Value", "Vacant Lot Value", "Total Taxable Basis",
-               "Tax Roll Year"])
+            + ["Lots Delivered", "Homes Per Year", "Cumulative Homes", "Home Value", "Vacant Lot Value",
+               "Total Taxable Basis", "Tax Roll Year"])
     _title(ws, "Project and PID Revenue Analysis — Absorption and Taxable Value", len(cols))
     ws.row_dimensions[5].height = 40
     for i, h in enumerate(cols):
         _hdr(ws, 5, 1 + i, h, 9 if i < 2 else 12)
-    first = f"MIN({AB}!$E${AB_PH0}:$E${AB_PH0 + NS - 1})"
+    first = f"MIN({AB}!{_ab_rng(AB_DYR)})"
     months = f"{AB}!$A${AB_M0}:$A${AB_M1}"
     for i in range(NY):
         r = 6 + i
@@ -621,21 +646,25 @@ def _project(ws):
             _cell(ws, r, hc, f"={CL(cc)}{r}-{prev}", _FMT_NUM, f)
         hc0, hc1 = CL(3), CL(2 + NP)
         cc0, cc1 = CL(3 + NP), CL(2 + 2 * NP)
-        base = 3 + 2 * NP
+        _cell(ws, r, 3 + 2 * NP, f'=IF({show},' + "+".join(
+            f"SUMPRODUCT(({AB}!{_ab_rng(AB_DYR)}=$B{r})*{AB}!{_ab_rng(AB_LOTS0 + p - 1)})" for p in range(1, NP + 1))
+              + ",0)", _FMT_NUM, f)
+        base = 4 + 2 * NP
         _cell(ws, r, base, f"=SUM({hc0}{r}:{hc1}{r})", _FMT_NUM, f)
         _cell(ws, r, base + 1, f"=SUM({cc0}{r}:{cc1}{r})", _FMT_NUM, f)
         _cell(ws, r, base + 2, f'=IF({show},SUMPRODUCT({cc0}{r}:{cc1}{r},{DI}!$C${PROD_ROW["asp"]}:$J${PROD_ROW["asp"]})'
                                f'*{INFL.format(y=f"$B{r}")},0)', _FMT_DOLLAR, f)
         vac = "+".join(
-            f"(SUMPRODUCT(({AB}!$E${AB_PH0}:$E${AB_PH0 + NS - 1}<=$B{r})*{AB}!{CL(AB_LOTS0 + p - 1)}${AB_PH0}:"
-            f"{CL(AB_LOTS0 + p - 1)}${AB_PH0 + NS - 1})-{CL(2 + NP + p)}{r})*N({DI}!{pcol(p)}${PROD_ROW['lotval']})"
+            f"(SUMPRODUCT(({AB}!{_ab_rng(AB_DYR)}<=$B{r})*{AB}!{_ab_rng(AB_LOTS0 + p - 1)})"
+            f"-{CL(2 + NP + p)}{r})*N({DI}!{pcol(p)}${PROD_ROW['lotval']})"
             for p in range(1, NP + 1))
         _cell(ws, r, base + 3, f'=IF({show},{vac},0)', _FMT_DOLLAR, f)
         _cell(ws, r, base + 4, f"={CL(base + 2)}{r}+{CL(base + 3)}{r}", _FMT_DOLLAR, f)
         _cell(ws, r, base + 5, f'=IF({show},$B{r}+AV_LAG_YEARS,"")', "0", f, align=_CENTER)
-    ws.cell(row=6 + NY + 1, column=1, value="Homes close MONTHS_LOT_TO_CLOSE after each lot delivery at the "
-            "product pace, oldest area first; taxable basis = closed homes at ASP plus delivered, unbuilt lots "
-            "at lot value. Monthly detail on the Absorption tab (40-year horizon).").font = _NOTE_FONT
+    ws.cell(row=6 + NY + 1, column=1, value="Lots Delivered from the Lot Delivery table. Homes close "
+            "MONTHS_LOT_TO_CLOSE after each delivery at the product pace, oldest delivery first; taxable basis = "
+            "closed homes at ASP plus delivered, unbuilt lots at lot value. Monthly detail on the Absorption tab "
+            "(40-year horizon).").font = _NOTE_FONT
     ws.freeze_panes = "C6"
 
 
@@ -656,9 +685,13 @@ def _tests(ws):
         _cell(ws, r, 1, f'=IF({OT}!$B${src}="","",{OT}!$B${src})', fill=_band(i), align=_LEFT)
         _cell(ws, r, 2, f'=IF({OT}!$C${src}="","",{OT}!$C${src})', fill=_band(i), align=_CENTER)
         _cell(ws, r, 3, f'=IF({OT}!$D${src}="","",{OT}!$D${src})', _FMT_RATE, _band(i))
-    for lab, ref in (("Total Overlapping Tax Rate", end), ("PID Equivalent Tax Rate", end + 3),
-                     ("Total Tax Rate incl. PID", end + 4), ("Maximum Total Tax Rate (Policy)", end + 1),
-                     ("Within Cap?", end + 5)):
+    for lab, ref in (("Total Overlapping Tax Rate", OT_ROW["overlap"]),
+                     ("PID Equivalent Tax Rate (gross)", OT_ROW["pid"]),
+                     ("TIRZ Credit Rate", OT_ROW["tirz"]),
+                     ("Net PID Rate to Homeowner", OT_ROW["net"]),
+                     ("Total Tax Rate incl. PID (net)", OT_ROW["total"]),
+                     ("Maximum Total Tax Rate (Policy)", OT_ROW["max"]),
+                     ("Within Cap?", OT_ROW["cap_ok"])):
         r += 1
         _cell(ws, r, 1, lab, fill=_TOTAL_FILL, font=_TOTAL_FONT, align=_LEFT)
         _cell(ws, r, 2, None, fill=_TOTAL_FILL)
@@ -680,8 +713,9 @@ def _tests(ws):
         _cell(ws, r, 4, f'=IF({on},"",{sh}!$C${Z_PAR})', _FMT_DOLLAR, f)
         _cell(ws, r, 5, f'=IF({on},"",{sh}!$C${Z_VTL})', _FMT_X, f)
         _cell(ws, r, 6, f'=IF({on},"",IF({sh}!$C${Z_VTL}>=MIN_VTL,"Yes","No"))', None, f, align=_CENTER)
-    ws.cell(row=r + 2, column=1, value="Value at delivery = closed homes at ASP plus remaining lots at the "
-            "as-developed lot value. Replace with the appraisal once available.").font = _NOTE_FONT
+    ws.cell(row=r + 2, column=1, value="Value at delivery = closed homes at ASP, delivered lots at the as-developed "
+            "lot value, and lots not yet delivered at UNDELIVERED_LOT_VALUE_PCT of lot value (Lot Delivery table). "
+            "Replace with the appraisal once available.").font = _NOTE_FONT
 
 
 def _homeowner(ws):
@@ -703,9 +737,9 @@ def _homeowner(ws):
     spec = [
         ("Assumptions", None, None, None),
         ("PID Term (years)", "Years", "=FINAL_MAT_YRS", _FMT_NUM),
-        ("PID Equivalent Tax Rate", "A", "=PID_RATE", _FMT_RATE),
+        ("PID Equivalent Tax Rate (net of TIRZ)", "A", f"='Overlapping Taxes'!$D${OT_ROW['net']}", _FMT_RATE),
         ("Ad Valorem Tax Rate before PID (City, County, ISD, etc.)", "B",
-         f"='Overlapping Taxes'!$D${5 + MAX_TAXES}", _FMT_RATE),
+         f"='Overlapping Taxes'!$D${OT_ROW['overlap']}", _FMT_RATE),
         ("Homeowner Mortgage Rate", "Rate", "=MORTGAGE_RATE", _FMT_PCT),
         ("Mortgage Term (years)", "Term", "=MORTGAGE_TERM", _FMT_NUM),
         ("Mortgage Loan as % of Home Price", "C", "=MORTGAGE_LTV", _FMT_PCT),
@@ -724,9 +758,9 @@ def _homeowner(ws):
         ("Monthly Mortgage Payment", "J", "=IF({c}{H}=0,0,PMT({c}{Rate}/12,{c}{Term}*12,-{c}{H}))", _FMT_DOLLAR),
         ("Annual Mortgage Payment", "M = 12 x J", "=12*{c}{J}", _FMT_DOLLAR),
         ("Annual Ad Valorem Taxes", "N = F / 100 x B", "={c}{F}/100*{c}{B}", _FMT_DOLLAR),
-        ("Annual PID Installment (first year)", "O",
-         f"=IF(SUMIF({rb},{{h}},{rcol('C')})=0,0,SUMIF({rb},{{h}},{rcol('J')})/SUMIF({rb},{{h}},{rcol('C')}))",
-         _FMT_DOLLAR),
+        ("Annual PID Installment, net of TIRZ (first year)", "O",
+         f"=IF(SUMIF({rb},{{h}},{rcol('C')})=0,0,SUMIF({rb},{{h}},{rcol('J')})/SUMIF({rb},{{h}},{rcol('C')})"
+         f"-MIN({{c}}{{F}}/100*TIRZ_RATE,{{c}}{{F}}/100*PID_RATE))", _FMT_DOLLAR),
         ("Total Annual Homeowner Payment with PID", "P = M + N + O", "={c}{M}+{c}{N}+{c}{O}", _FMT_DOLLAR),
         ("No PID Scenario", None, None, None),
         ("Lot Price assuming No PID", "Q = G + D", "={c}{G}+{c}{D}", _FMT_DOLLAR),
@@ -839,7 +873,11 @@ def _summary(ws):
     _section(ws, r, "Model Checks", 1, LAST)
     checks = [
         ("Sources equal uses (all series)", f"=IF(ABS({SU}!${TOTC}${6 + 10})<1,\"OK\",\"CHECK\")"),
-        ("Total tax rate within policy cap", "=IF(LEFT('Overlapping Taxes'!$D$22,3)=\"Yes\",\"OK\",\"CHECK\")"),
+        ("Total tax rate (net of TIRZ) within policy cap",
+         f"=IF(LEFT('Overlapping Taxes'!$D${OT_ROW['cap_ok']},3)=\"Yes\",\"OK\",\"CHECK\")"),
+        ("Every lot delivery has a listed improvement area and a date",
+         f"=IF(SUMPRODUCT(({DI}!${CL(DL_TOTAL_COL)}${DL_FIRST_ROW}:${CL(DL_TOTAL_COL)}${DL_LAST_ROW}>0)"
+         f"*({AB}!{_ab_rng(AB_AREA)}=0))=0,\"OK\",\"CHECK\")"),
         ("Value-to-lien meets minimum (all series)",
          "=IF(" + "+".join(f"AND({S(k)}!$C${R_ACTIVE}=1,{S(k)}!$C${Z_VTL}<MIN_VTL)" for k in range(1, NS + 1))
          + "=0,\"OK\",\"CHECK\")"),
@@ -863,7 +901,9 @@ def _summary(ws):
     items = [
         ("Lots / phasing", f'=SUM({DI}!$O${PH0}:$O${PH1})&" lots in "&SUMPRODUCT(--({DI}!$B${PH0}:$B${PH1}<>""))'
                            f'&" improvement area(s); bonds sized and issued by series as each area is delivered"'),
-        ("Equivalent tax rate", '="$"&TEXT(PID_RATE,"0.0000")&" per $100 of value ("&PID_RATE_METHOD&")"'),
+        ("Equivalent tax rate", '="$"&TEXT(PID_RATE,"0.0000")&" per $100 of value ("&PID_RATE_METHOD&")"'
+                                '&IF(TIRZ_RATE>0,"; TIRZ credit $"&TEXT(TIRZ_RATE,"0.0000")&" — homeowner pays $"'
+                                '&TEXT(MAX(0,PID_RATE-TIRZ_RATE),"0.0000")&" net","")'),
         ("Bond interest rate", '=TEXT(BONDRATE,"0.00%")&" coupon + "&TEXT(ADDITIONAL_INTEREST,"0.00%")'
                                '&" additional interest = "&TEXT(BONDRATE+ADDITIONAL_INTEREST,"0.00%")&" all-in"'
                                '&IF(RATE_ADD>0,"; sized with "&TEXT(RATE_ADD,"0.00%")&" haircut","")'),
@@ -895,7 +935,7 @@ def build_excel_model(path: str, cfg: Optional[ModelConfig] = None,
     ws_in.cell(row=2, column=2, value="Recalculating Excel model — edit the yellow Value cells only; every other "
                "tab updates automatically. Lot types and improvement areas are on Development Inputs. Range names "
                "in column D are also read by the Python model.")
-    wb.defined_names["PID_RATE"] = DefinedName("PID_RATE", attr_text=f"'Overlapping Taxes'!$D${5 + MAX_TAXES + 3}")
+    wb.defined_names["PID_RATE"] = DefinedName("PID_RATE", attr_text=f"'Overlapping Taxes'!$D${OT_ROW['pid']}")
 
     comps = wb["Deal Comparables"]
     order = ["Summary", "Sources and Uses", "Bond Sizing Analysis", "Assessment Roll", "Annual Installments",

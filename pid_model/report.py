@@ -182,7 +182,9 @@ def _summary(ws, cfg: ModelConfig, bm: BondModel, dev: DevelopmentProjection):
         ("Lots / phasing", f"{cfg.total_lots} lots in {len(cfg.phases)} improvement area(s): {phases}"),
         ("Average selling prices", asps),
         ("Absorption", f"{pace:g} homes per month in total; first lots delivered {first_close:%B %Y}"),
-        ("Equivalent tax rate", f"${cfg.effective_pid_rate:.4f} per $100 of value ({cfg.pid_rate_method})"),
+        ("Equivalent tax rate", f"${cfg.effective_pid_rate:.4f} per $100 of value ({cfg.pid_rate_method})"
+                                + (f"; TIRZ credit ${cfg.tirz_rate:.4f} — homeowner pays ${cfg.net_pid_rate:.4f} net"
+                                   if cfg.tirz_rate else "")),
         ("Bond interest rate", f"{cfg.bond_rate:.2%} coupon + {cfg.additional_interest:.2%} additional interest"
                                f" = {cfg.bond_rate + cfg.additional_interest:.2%} all-in"
                                + (f"; sized with {cfg.rate_add:.2%} haircut" if cfg.rate_add else "")),
@@ -401,12 +403,13 @@ def _assessment_roll(ws, cfg: ModelConfig, bm: BondModel):
     cols = ["Series / Improvement Area", "Lot Type", "Lots", "Average Selling Price",
             "Assessment Per Lot", "Total Assessment", "Assessment / ASP",
             "First Annual Installment Per Lot", "Average Annual Installment Per Lot",
-            "Equivalent Tax Rate", "Total First-Year Installments"]
+            "Equivalent Tax Rate", "Total First-Year Installments", "TIRZ Credit Per Lot",
+            "Net First-Year Installment Per Lot"]
     LAST = len(cols)
     t1, t2 = _titles(cfg)
     _title_block(ws, t1, t2, "Assessment Roll Summary", LAST)
     ws.row_dimensions[5].height = 40
-    widths = [36, 16, 8, 14, 14, 16, 12, 14, 14, 12, 16]
+    widths = [36, 16, 8, 14, 14, 16, 12, 14, 14, 12, 16, 13, 15]
     for i, (h, w) in enumerate(zip(cols, widths)):
         _hdr(ws, 5, 1 + i, h, w)
     r, i, first = 5, 0, 6
@@ -427,6 +430,8 @@ def _assessment_roll(ws, cfg: ModelConfig, bm: BondModel):
             _cell(ws, r, 9, round(la.avg_installment, 2), _FMT_DOLLAR, f)
             _cell(ws, r, 10, f"=IF(D{r}=0,0,H{r}/D{r}*100)", _FMT_RATE, f)
             _cell(ws, r, 11, f"=C{r}*H{r}", _FMT_DOLLAR, f)
+            _cell(ws, r, 12, round(cfg.tirz_credit(la.product.avg_selling_price), 2), _FMT_DOLLAR, f)
+            _cell(ws, r, 13, f"=MAX(0,H{r}-L{r})", _FMT_DOLLAR, f)
     r += 1
     _cell(ws, r, 1, "Total", fill=_TOTAL_FILL, font=_TOTAL_FONT, align=_LEFT)
     for col in range(2, LAST + 1):
@@ -436,7 +441,8 @@ def _assessment_roll(ws, cfg: ModelConfig, bm: BondModel):
         else:
             _cell(ws, r, col, None, fill=_TOTAL_FILL)
     ws.cell(row=r + 2, column=1, value="Total Assessment ties to par by series (rounding aside). "
-            "Assessments are allocated so every lot type carries the same equivalent tax rate.").font = _NOTE_FONT
+            "Assessments are allocated so every lot type carries the same equivalent tax rate. TIRZ credit = "
+            "ASP / 100 × TIRZ rate, paid by the city's tax increment against each installment.").font = _NOTE_FONT
     ws.freeze_panes = "C6"
 
 
@@ -533,7 +539,9 @@ def _tests(ws, cfg: ModelConfig, bm: BondModel):
     last_tax = r
     lines = [
         ("Total Overlapping Tax Rate", f"=SUM(C{first}:C{last_tax})" if cfg.overlapping_taxes else 0),
-        ("PID Equivalent Tax Rate", cfg.effective_pid_rate),
+        ("PID Equivalent Tax Rate (gross)", cfg.effective_pid_rate),
+        ("TIRZ Credit Rate", cfg.tirz_rate),
+        ("Net PID Rate to Homeowner", None),
         ("Total Tax Rate incl. PID", None),
         ("Maximum Total Tax Rate (Policy)", cfg.max_total_tax_rate),
         ("Within Cap?", None),
@@ -544,8 +552,10 @@ def _tests(ws, cfg: ModelConfig, bm: BondModel):
         rows[lab] = r
         _cell(ws, r, 1, lab, fill=_TOTAL_FILL, font=_TOTAL_FONT, align=_LEFT)
         _cell(ws, r, 2, None, fill=_TOTAL_FILL)
+        if lab == "Net PID Rate to Homeowner":
+            v = f"=MAX(0,C{rows['PID Equivalent Tax Rate (gross)']}-C{rows['TIRZ Credit Rate']})"
         if lab == "Total Tax Rate incl. PID":
-            v = f"=C{rows['Total Overlapping Tax Rate']}+C{rows['PID Equivalent Tax Rate']}"
+            v = f"=C{rows['Total Overlapping Tax Rate']}+C{rows['Net PID Rate to Homeowner']}"
         if lab == "Within Cap?":
             v = (f'=IF(C{rows["Total Tax Rate incl. PID"]}<=C{rows["Maximum Total Tax Rate (Policy)"]}'
                  f'+0.00001,"Yes","No")')
@@ -569,9 +579,9 @@ def _tests(ws, cfg: ModelConfig, bm: BondModel):
         _cell(ws, r, 5, f"=IF(D{r}=0,0,C{r}/D{r})", _FMT_X, f)
         _cell(ws, r, 6, f'=IF(E{r}>={cfg.min_vtl},"Yes","No")', None, f, align=_CENTER)
     r += 2
-    ws.cell(row=r, column=1, value="Value at delivery = closed homes at ASP plus remaining lots at the "
-            "as-developed lot value from Development Inputs. Replace with the appraisal once available."
-            ).font = _NOTE_FONT
+    ws.cell(row=r, column=1, value="Value at delivery = closed homes at ASP, delivered lots at the as-developed "
+            f"lot value, and lots not yet delivered at {cfg.undelivered_lot_value_pct:.0%} of lot value (Lot Delivery "
+            "table). Replace with the appraisal once available.").font = _NOTE_FONT
 
 
 # ── 9. Homeowner Cost Comparison ────────────────────────────────────────────
@@ -596,7 +606,7 @@ def _homeowner(ws, cfg: ModelConfig, bm: BondModel):
                 for s in bm.series if p.name in s.lot_assessments)
         inst = sum(s.lot_assessments[p.name].schedule[0].installment * s.phase.lots[p.name]
                    for s in bm.series if p.name in s.lot_assessments)
-        stats[p.name] = (a / lots, inst / lots)
+        stats[p.name] = (a / lots, inst / lots - cfg.tirz_credit(p.avg_selling_price))
 
     r = 5
     ws.row_dimensions[r].height = 30
@@ -609,7 +619,7 @@ def _homeowner(ws, cfg: ModelConfig, bm: BondModel):
     spec = [
         ("Assumptions", None, None, None),
         ("PID Term (years)", "Years", "val", lambda p: cfg.final_mat_yrs, _FMT_NUM),
-        ("PID Equivalent Tax Rate", "A", "val", lambda p: cfg.effective_pid_rate, _FMT_RATE),
+        ("PID Equivalent Tax Rate (net of TIRZ)", "A", "val", lambda p: cfg.net_pid_rate, _FMT_RATE),
         ("Ad Valorem Tax Rate before PID (City, County, ISD, etc.)", "B", "val",
          lambda p: cfg.overlapping_rate, _FMT_RATE),
         ("Homeowner Mortgage Rate", "Rate", "val", lambda p: cfg.mortgage_rate, _FMT_PCT),
@@ -627,7 +637,7 @@ def _homeowner(ws, cfg: ModelConfig, bm: BondModel):
         ("Monthly Mortgage Payment", "J", "f", "=PMT({c}{Rate}/12,{c}{Term}*12,-{c}{H})", _FMT_DOLLAR),
         ("Annual Mortgage Payment", "M = 12 x J", "f", "=12*{c}{J}", _FMT_DOLLAR),
         ("Annual Ad Valorem Taxes", "N = F / 100 x B", "f", "={c}{F}/100*{c}{B}", _FMT_DOLLAR),
-        ("Annual PID Installment (first year)", "O", "val", lambda p: stats[p.name][1], _FMT_DOLLAR),
+        ("Annual PID Installment, net of TIRZ (first year)", "O", "val", lambda p: stats[p.name][1], _FMT_DOLLAR),
         ("Total Annual Homeowner Payment with PID", "P = M + N + O", "f", "={c}{M}+{c}{N}+{c}{O}", _FMT_DOLLAR),
         ("No PID Scenario", None, None, None),
         ("Lot Price assuming No PID", "Q = G + D", "f", "={c}{G}+{c}{D}", _FMT_DOLLAR),

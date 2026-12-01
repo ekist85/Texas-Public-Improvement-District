@@ -83,8 +83,11 @@ def run_model(cfg: ModelConfig, output_dir: str = "output", export_csv: bool = T
             print(f"    {s.series_label} {prod:<12} assessment/lot ${la.assessment:>10,.0f}   "
                   f"installment ${la.schedule[0].installment:>8,.0f}   ETR ${la.equivalent_rate:.4f}")
 
-    total_rate = cfg.overlapping_rate + cfg.effective_pid_rate
-    print(f"\n  Overlapping ${cfg.overlapping_rate:.4f} + PID ${cfg.effective_pid_rate:.4f} = "
+    total_rate = cfg.overlapping_rate + cfg.net_pid_rate
+    if cfg.tirz_rate:
+        print(f"\n  TIRZ credit ${cfg.tirz_rate:.4f}: gross PID ${cfg.effective_pid_rate:.4f} -> "
+              f"net ${cfg.net_pid_rate:.4f}")
+    print(f"\n  Overlapping ${cfg.overlapping_rate:.4f} + PID (net) ${cfg.net_pid_rate:.4f} = "
           f"${total_rate:.4f} vs cap ${cfg.max_total_tax_rate:.4f} -> "
           f"{'OK' if total_rate <= cfg.max_total_tax_rate + 1e-6 else 'EXCEEDS CAP'}")
 
