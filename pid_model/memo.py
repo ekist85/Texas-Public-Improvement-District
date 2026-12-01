@@ -424,8 +424,8 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
   <tr><th>Year</th><th>Lots</th><th>Homes</th></tr>
   {abs_rows}
   <tr class="total"><td class="c">Total</td><td>{total_lots:,}</td><td>{total_homes:,}</td></tr>
-  <tr><td class="cap" colspan="3">WASP {_money(wasp)}</td></tr>
-  <tr><td class="cap" colspan="3" style="padding-top:0">Total Est. Residential Value {_money(peak_av)}</td></tr>
+  <tr><td colspan="3" style="text-align:center;font-size:8pt;font-style:italic;color:#000;border:none;
+      padding-top:4px;line-height:1.4">WASP &asymp; {_money(wasp)}<br>Total Est. Residential AV &asymp; {_money(peak_av)}</td></tr>
 </table>
 
 <p>We have prepared the attached {title} for {district} (the &ldquo;District&rdquo;) as requested by {developer}
