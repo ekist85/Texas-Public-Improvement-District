@@ -8,7 +8,7 @@ Usage
     python main.py --sample                         # run on the built-in sample project
     python main.py --excel-model                    # (re)build the recalculating Excel model
 
-Outputs (in --output, default 'output/')
+Outputs (in a "reimbursement analysis" folder next to the inputs workbook, or --output)
     <m.d.yyyy> - PID Analysis - <PID> - <N> Lots - Tierra Financial Advisors.xlsx         Excel report
     <m.d.yyyy> - PID Analysis - <PID> - <N> Lots - Tierra Financial Advisors - Memo.html  PID memo
     *.csv                          the main tables
@@ -91,7 +91,8 @@ def run_model(cfg: ModelConfig, output_dir: str = "output", export_csv: bool = T
 def main():
     ap = argparse.ArgumentParser(description="Texas PID bond and assessment sizing model")
     ap.add_argument("--inputs", default=DEFAULT_INPUTS, help="inputs workbook (.xlsx)")
-    ap.add_argument("--output", default=os.path.join(HERE, "output"), help="output folder")
+    ap.add_argument("--output", default=None,
+                    help='output folder (default: a "reimbursement analysis" folder next to the inputs workbook)')
     ap.add_argument("--template", action="store_true", help="write the sample inputs workbook and exit")
     ap.add_argument("--sample", action="store_true", help="run the built-in sample project")
     ap.add_argument("--excel-model", action="store_true",
@@ -110,7 +111,9 @@ def main():
               "\n(open in Excel; formulas calculate on open)")
         return
     cfg = sample_config() if args.sample else load_inputs(args.inputs)
-    run_model(cfg, args.output)
+    out_dir = args.output or (os.path.join(HERE, "output") if args.sample else
+                              os.path.join(os.path.dirname(os.path.abspath(args.inputs)), "reimbursement analysis"))
+    run_model(cfg, out_dir)
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ Utah PID, Colorado metro district and Arizona CFD models.
 pip install -r requirements.txt jupyter
 jupyter notebook texas_pid_model_notebook.ipynb   # set INPUTS_PATH, then Run All
 # or from the command line:
-python main.py                    # runs inputs/Texas PID Inputs.xlsx -> output/
+python main.py                    # runs inputs/Texas PID Inputs.xlsx -> inputs/reimbursement analysis/
 python main.py --inputs "path/to/My Project Inputs.xlsx"
 python main.py --template         # rewrite the sample inputs workbook
 python main.py --sample           # run the built-in sample without a workbook
@@ -109,7 +109,11 @@ admin, lesser-of-3 reserve, VTL cap binding, CAPI override, October delivery, an
 entered out of order — multiple takedowns per area, same-month ties, and a takedown after its area's
 bond delivery valued at 60%).
 
-## Outputs (`output/`)
+## Outputs
+
+Like the Utah and Colorado models, deliverables are written to a **"reimbursement analysis"** folder
+next to the inputs workbook (e.g. `…\Texas PID\reimbursement analysis\`), not into the code folder.
+`python main.py --output <folder>` overrides this; `--sample` writes to `output/`.
 
 Named like the other state models: `<m.d.yyyy> - PID Analysis - <District> - <N> Lots - Tierra
 Financial Advisors` (date = Date of the Analysis input).
