@@ -109,9 +109,9 @@ class ModelConfig:
 
     # Equivalent tax rate (per $100 of AV) used to set the annual installment
     pid_rate_method: str = "Input"        # PID_RATE_METHOD  ("Input" | "Overlapping Cap")
-    tax_rate_pid: float = 0.90            # TAX_RATE_PID
+    tax_rate_pid: float = 0.90            # TAX_RATE_PID (homeowner rate; bonds size on this + TIRZ)
     max_total_tax_rate: float = 3.00      # MAX_TOTAL_TAX_RATE (overlapping + PID cap)
-    tirz_rate: float = 0.0                # TIRZ_RATE (per $100; city increment credited to installments)
+    tirz_rate: float = 0.0                # TIRZ_RATE (per $100; city increment, added to the homeowner rate for sizing)
 
     # Fees (as % of par unless noted)
     coi_fee: float = 0.035                # COI_FEE
@@ -167,23 +167,24 @@ class ModelConfig:
         return sum(t.rate for t in self.overlapping_taxes)
 
     @property
-    def effective_pid_rate(self) -> float:
-        """Gross PID equivalent tax rate — sets the annual installment and sizes the bonds.
+    def net_pid_rate(self) -> float:
+        """Equivalent tax rate the homeowner pays (per $100 of value).
 
-        Under the Overlapping Cap method the homeowner's net rate (gross less the TIRZ
-        credit) is held to the cap, so the gross rate = cap − overlapping + TIRZ."""
+        Input method: TAX_RATE_PID.  Overlapping Cap method: the room under the city's
+        maximum total tax rate after overlapping taxes."""
         if self.pid_rate_method.strip().lower().startswith("overlap"):
-            return max(0.0, self.max_total_tax_rate - self.overlapping_rate + self.tirz_rate)
+            return max(0.0, self.max_total_tax_rate - self.overlapping_rate)
         return self.tax_rate_pid
 
     @property
-    def net_pid_rate(self) -> float:
-        """Equivalent rate the homeowner pays after the TIRZ credit."""
-        return max(0.0, self.effective_pid_rate - self.tirz_rate)
+    def effective_pid_rate(self) -> float:
+        """Gross equivalent rate = homeowner rate + TIRZ rate.  Sets the annual installment
+        and sizes the bonds; the TIRZ (city increment) pays its share of each installment."""
+        return self.net_pid_rate + self.tirz_rate
 
     def tirz_credit(self, asp: float) -> float:
-        """Annual TIRZ credit against one lot's installment (capped at the gross installment)."""
-        return min(asp / 100 * self.tirz_rate, asp / 100 * self.effective_pid_rate)
+        """Annual TIRZ credit against one lot's installment."""
+        return asp / 100 * self.tirz_rate
 
     @property
     def sizing_rate(self) -> float:

@@ -120,7 +120,7 @@ def _summary(ws, cfg: ModelConfig, bm: BondModel, dev: DevelopmentProjection):
     r = 5
     _section(ws, r, "Estimated Reimbursement Capacity", 1, LAST)
     r += 1
-    hdrs = ["Effective Tax Rate", "Avg. Gross Annual Assessment", "Avg. Est. Total Assessment Per Lot",
+    hdrs = ["Effective Tax Rate (sizing)", "Avg. Gross Annual Assessment", "Avg. Est. Total Assessment Per Lot",
             "Total Par Amount", "Est. Net Proceeds to Developer", "Total Improvement Costs",
             "Net Developer Investment"]
     ws.row_dimensions[r].height = 40
@@ -182,9 +182,10 @@ def _summary(ws, cfg: ModelConfig, bm: BondModel, dev: DevelopmentProjection):
         ("Lots / phasing", f"{cfg.total_lots} lots in {len(cfg.phases)} improvement area(s): {phases}"),
         ("Average selling prices", asps),
         ("Absorption", f"{pace:g} homes per month in total; first lots delivered {first_close:%B %Y}"),
-        ("Equivalent tax rate", f"${cfg.effective_pid_rate:.4f} per $100 of value ({cfg.pid_rate_method})"
-                                + (f"; TIRZ credit ${cfg.tirz_rate:.4f} — homeowner pays ${cfg.net_pid_rate:.4f} net"
-                                   if cfg.tirz_rate else "")),
+        ("Equivalent tax rate", (f"Homeowner ${cfg.net_pid_rate:.4f} + TIRZ ${cfg.tirz_rate:.4f} = "
+                                 f"${cfg.effective_pid_rate:.4f} per $100 for bond sizing ({cfg.pid_rate_method})"
+                                 if cfg.tirz_rate else
+                                 f"${cfg.effective_pid_rate:.4f} per $100 of value ({cfg.pid_rate_method})")),
         ("Bond interest rate", f"{cfg.bond_rate:.2%} coupon + {cfg.additional_interest:.2%} additional interest"
                                f" = {cfg.bond_rate + cfg.additional_interest:.2%} all-in"
                                + (f"; sized with {cfg.rate_add:.2%} haircut" if cfg.rate_add else "")),

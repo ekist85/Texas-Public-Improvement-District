@@ -217,12 +217,13 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
     a.append("We have not assumed inflation or additional assessed valuation growth."
              if not cfg.inflation_asp else
              f"Home prices escalate at {cfg.inflation_asp:.1%} annually beginning in {cfg.inflation_start}.")
-    a.append(f"An equivalent tax rate of <strong>${etr:.4f}</strong> per $100 of value ({rate_src}) sets each lot&rsquo;s "
-             f"gross annual installment at its average selling price &divide; 100 &times; the rate"
-             + (f". A TIRZ contribution of ${tirz:.4f} per $100 from the city&rsquo;s tax increment is credited "
-                f"against each installment, so homeowners pay a net rate of <strong>${net_rate:.4f}</strong>; the "
-                f"bonds are sized on the gross installment" if tirz else "")
-             + f". With overlapping taxes of ${ovl:.4f}, the total tax rate is ${total_rate:.4f} per $100, "
+    a.append((f"Homeowners pay an equivalent tax rate of <strong>${net_rate:.4f}</strong> per $100 of value ({rate_src}), "
+              f"and the city&rsquo;s TIRZ contributes a further ${tirz:.4f} per $100 from its tax increment, so each "
+              f"lot&rsquo;s annual installment and the bond sizing are based on a combined rate of "
+              f"<strong>${etr:.4f}</strong> (average selling price &divide; 100 &times; the rate)" if tirz else
+              f"An equivalent tax rate of <strong>${etr:.4f}</strong> per $100 of value ({rate_src}) sets each lot&rsquo;s "
+              f"annual installment at its average selling price &divide; 100 &times; the rate")
+             + f". With overlapping taxes of ${ovl:.4f}, the homeowner&rsquo;s total tax rate is ${total_rate:.4f} per $100, "
              + (f"within the ${cfg.max_total_tax_rate:.4f} maximum." if within else
                 f"<strong>above</strong> the ${cfg.max_total_tax_rate:.4f} maximum &mdash; the net PID rate would need "
                 f"to come down to ${max(0.0, cfg.max_total_tax_rate - ovl):.4f}."))

@@ -1027,9 +1027,9 @@ def _summary(ws):
     items = [
         ("Lots / phasing", f'=SUM({DI}!$O${PH0}:$O${PH1})&" lots in "&SUMPRODUCT(--({DI}!$B${PH0}:$B${PH1}<>""))'
                            f'&" improvement area(s); bonds sized and issued by series as each area is delivered"'),
-        ("Equivalent tax rate", '="$"&TEXT(PID_RATE,"0.0000")&" per $100 of value ("&PID_RATE_METHOD&")"'
-                                '&IF(TIRZ_RATE>0,"; TIRZ credit $"&TEXT(TIRZ_RATE,"0.0000")&" — homeowner pays $"'
-                                '&TEXT(MAX(0,PID_RATE-TIRZ_RATE),"0.0000")&" net","")'),
+        ("Equivalent tax rate", '=IF(TIRZ_RATE>0,"Homeowner $"&TEXT(PID_RATE-TIRZ_RATE,"0.0000")&" + TIRZ $"'
+                                '&TEXT(TIRZ_RATE,"0.0000")&" = $"&TEXT(PID_RATE,"0.0000")&" per $100 for bond sizing",'
+                                '"$"&TEXT(PID_RATE,"0.0000")&" per $100 of value")&" ("&PID_RATE_METHOD&")"'),
         ("Bond interest rate", '=TEXT(BONDRATE,"0.00%")&" coupon + "&TEXT(ADDITIONAL_INTEREST,"0.00%")'
                                '&" additional interest = "&TEXT(BONDRATE+ADDITIONAL_INTEREST,"0.00%")&" all-in"'
                                '&IF(RATE_ADD>0,"; sized with "&TEXT(RATE_ADD,"0.00%")&" haircut","")'),
