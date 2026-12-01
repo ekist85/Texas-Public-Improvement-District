@@ -289,6 +289,14 @@ class BondModel:
             s.binding = binding
             s.su = self._try_par(s, limit)
             self.series.append(s)
+        # Series closing in the same year are lettered A, B, … in bond-date order (Series 2029A / 2029B)
+        by_year: dict[int, list[Series]] = {}
+        for s in self.series:
+            by_year.setdefault(s.delivery.year, []).append(s)
+        for yr, group in by_year.items():
+            if len(group) > 1:
+                for i, s in enumerate(group):
+                    s.series_label = f"Series {yr}{chr(65 + i)}"
         return self
 
     # ── roll-ups ─────────────────────────────────────────────────────────────

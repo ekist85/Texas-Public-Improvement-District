@@ -48,6 +48,11 @@ PROD_ROW = {"name": DI_PROD_HDR_ROW + 1, "asp": DI_PROD_HDR_ROW + 2,
 PH0 = DI_PHASE_HDR_ROW + 1                        # first phase row on Development Inputs (14)
 PH1 = PH0 + NS - 1                                # last phase row (23)
 LOT_COL0 = 7                                      # column G = lots for product 1
+_PH_NAMES = f"{DI}!$B${PH0}:$B${PH1}"             # improvement area names
+_PH_BONDS = f"{DI}!$D${PH0}:$D${PH1}"             # bond delivery dates
+_PH_LOTS = f"{DI}!$O${PH0}:$O${PH1}"              # total lots (calculated from Lot Delivery)
+# active areas = named, with lots; used to letter series that close in the same year (2029A / 2029B)
+_PH_ACTIVE = f'({_PH_NAMES}<>"")*({_PH_LOTS}>0)'
 
 
 def pcol(p: int) -> str:
@@ -208,7 +213,11 @@ def _series(ws, k: int):
         (R_NUM, "Series Number", k, "0"),
         (R_AREA, "Improvement Area", f'=IF({DI}!$B${dr}="","",{DI}!$B${dr})', None),
         (R_ACTIVE, "Active (1 = yes)", f'=IF(OR(C{R_AREA}="",$K${P_LOTS}=0),0,1)', "0"),
-        (R_LABEL, "Series Label", f'=IF(C{R_ACTIVE}=0,"Series {k} (not used)","Series "&YEAR(C{R_BONDDEL}))',
+        (R_LABEL, "Series Label",
+         f'=IF(C{R_ACTIVE}=0,"Series {k} (not used)","Series "&YEAR(C{R_BONDDEL})'
+         f'&IF(SUMPRODUCT({_PH_ACTIVE}*(YEAR({_PH_BONDS})=YEAR(C{R_BONDDEL})))>1,'
+         f'CHAR(65+SUMPRODUCT({_PH_ACTIVE}*(YEAR({_PH_BONDS})=YEAR(C{R_BONDDEL}))'
+         f'*(({_PH_BONDS}<C{R_BONDDEL})+({_PH_BONDS}=C{R_BONDDEL})*(ROW({_PH_BONDS})<{PH0 + k - 1})))),""))',
          None),
         (R_LOTDEL, "First Lot Delivery", f'=IF(OR(C{R_AREA}="",{DI}!$C${dr}=""),DATE(2000,6,1),{DI}!$C${dr})',
          _FMT_DATE),
