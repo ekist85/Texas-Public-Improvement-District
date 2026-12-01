@@ -261,13 +261,6 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
              f"{_money(cfg.admin_fee_fixed_series)} per series" if cfg.admin_fee_fixed_series else ""]
     if any(admin):
         b.append(_li(f"Annual collection and maintenance fees of {_join(admin)} (inflating at {cfg.admin_escalator:.0%} per year)"))
-    fees = [f"a debt service reserve fund of {_reserve_text(cfg.reserve_method)}",
-            f"a {cfg.dp_reserve_deposit:.2%} Delinquency and Prepayment Reserve deposit" if cfg.dp_reserve_deposit else "",
-            f"a {cfg.admin_fee:.2%} administrative fund deposit" if cfg.admin_fee else "",
-            f"a {cfg.city_fee:.2%} city development fee" if cfg.city_fee else "",
-            f"underwriter&rsquo;s discount of {cfg.uwd_fee:.2%}",
-            f"costs of issuance of {cfg.coi_fee:.2%} of par"]
-    b.append(_li(f"Bond proceeds fund {_join(fees)}"))
     limits = ["the assessments the lots can support",
               "the par required to fund that area&rsquo;s improvement costs"
               if cfg.size_to_costs.lower().startswith("y") else "",
