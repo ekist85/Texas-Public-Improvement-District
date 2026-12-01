@@ -146,12 +146,14 @@ class BondModel:
                            self._admin_shares(s.phase)[prod])
             for prod, n in s.phase.lots.items() if n > 0}
 
+        k = cfg.tax_collection / cfg.dsc_factor if cfg.dsc_factor else 0.0
         # Principal by bond year = sum of lot principal, rounded; final year plugs
         raw = {}
         for prod, la in s.lot_assessments.items():
             n = s.phase.lots[prod]
             for r in la.schedule:
-                raw[r.bond_year] = raw.get(r.bond_year, 0.0) + r.principal * n
+                # bond principal = the net-revenue share of the billed assessment principal
+                raw[r.bond_year] = raw.get(r.bond_year, 0.0) + r.principal * n * k
         prin, assigned = {}, 0.0
         years = sorted(raw)
         for y in years[:-1]:
@@ -368,7 +370,7 @@ REVENUE_COLUMNS = [
     "Bond Year (9/1)", "Assessed Lots", "Value of Assessed Lots (at ASP)",
     "PID Revenue at Equivalent Tax Rate", "TIRZ Credit", "Net Paid by Property Owners",
     "Annual Installments Levied", "Less: Administrative Expenses", "Less: Additional Interest",
-    "Available for Debt Service (P&I)", "Collections at Tax Collection %", "Net Debt Service",
+    "Available for Debt Service (P&I)", "Net Revenue for Debt Service (x Collection %)", "Net Debt Service",
     "Coverage", "Taxable Value on Roll", "Revenue at Equivalent Tax Rate on Roll Value",
 ]
 

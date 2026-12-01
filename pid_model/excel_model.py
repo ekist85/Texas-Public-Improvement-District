@@ -323,12 +323,13 @@ def _series(ws, k: int):
                       f"{c}{P_ASP}/SUMPRODUCT($C${P_LOTS}:$J${P_LOTS},$C${P_ASP}:$J${P_ASP}))", "0.000000", None),
         (P_ADMIN1, "Year-1 Administrative Expense", lambda c, p: f"=ADMIN_FEE_FIXED_LOT+ADMIN_FEE_FIXED_SERIES*{c}{P_SHARE}",
          _FMT_DOLLAR2, None),
-        (P_CAP, "Maximum Assessment (PV of net installment)",
+        (P_CAP, "Bond Capacity per Lot (PV of net revenue: P&I x collection %)",
          lambda c, p: (f"=IF(OR({c}{P_ASP}=0,{K}{R_RS}=0),0,{K}{R_K}*({c}{P_GROSS}*(1-(1+{K}{R_RS})^-{K}{R_N})/{K}{R_RS}"
                        f"-{c}{P_ADMIN1}*IF(ABS({K}{R_RS}-{e})<0.0000001,{K}{R_N}/(1+{K}{R_RS}),"
                        f"(1-((1+{e})/(1+{K}{R_RS}))^{K}{R_N})/({K}{R_RS}-{e}))))"), _FMT_DOLLAR2, None),
-        (P_CAPTOT, "Total Assessment Capacity", lambda c, p: f"={c}{P_LOTS}*{c}{P_CAP}", _FMT_DOLLAR, "sum"),
-        (P_ASSESS, "Assessment Levied per Lot", lambda c, p: f"={c}{P_CAP}*{K}{Z_SCALE}", _FMT_DOLLAR2, None),
+        (P_CAPTOT, "Total Bond Capacity", lambda c, p: f"={c}{P_LOTS}*{c}{P_CAP}", _FMT_DOLLAR, "sum"),
+        (P_ASSESS, "Assessment Levied per Lot (billed at full rate)",
+         lambda c, p: f"=IF({K}{R_K}=0,0,{c}{P_CAP}*{K}{Z_SCALE}/{K}{R_K})", _FMT_DOLLAR2, None),
         (P_HOMES, "Homes Closed before Bond Delivery",
          lambda c, p: f"=SUMIF({AB}!{_ab_rng(AB_SER)},{K}{R_NUM},{AB}!{_ab_rng(AB_HOMES0 + p - 1)})",
          _FMT_NUM, "sum"),
@@ -338,7 +339,7 @@ def _series(ws, k: int):
                       f"+({c}{P_LOTS}-MAX({c}{P_DELIV},{c}{P_HOMES}))*{c}{P_LOTVAL}*UNDELIVERED_LOT_VALUE_PCT",
          _FMT_DOLLAR, "sum"),
         (P_INST1, "First Annual Installment",
-         lambda c, p: (f'=IF({c}{P_LOTS}=0,"",{K}{Z_SCALE}*{K}{R_K}*MAX(0,{c}{P_GROSS}-{c}{P_ADMIN1})'
+         lambda c, p: (f'=IF({c}{P_LOTS}=0,"",{K}{Z_SCALE}*MAX(0,{c}{P_GROSS}-{c}{P_ADMIN1})'
                        f"-{c}{P_ASSESS}*{K}{R_RS}+{c}{P_ASSESS}*(BONDRATE+ADDITIONAL_INTEREST)+{c}{P_ADMIN1})"),
          _FMT_DOLLAR2, None),
         (P_ETR, "Equivalent Tax Rate (first year)",
@@ -425,9 +426,9 @@ def _series(ws, k: int):
                  .replace(f"C{R_LASTCAPI}", f"{K}{R_LASTCAPI}") if i == 0 else 0), _FMT_DOLLAR2),
             10: (f"=F{r}+H{r}", _FMT_DOLLAR2),
             11: (f"=J{r}-I{r}", _FMT_DOLLAR2),
-            12: (f"=D{r}", _FMT_DOLLAR2),
-            13: (f'=IF(B{r}="",0,{pe}*BONDRATE)', _FMT_DOLLAR2),
-            14: (f'=IF(B{r}="",0,{pe}*ADDITIONAL_INTEREST)', _FMT_DOLLAR2),
+            12: (f"=IF({K}{R_K}=0,0,D{r}/{K}{R_K})", _FMT_DOLLAR2),
+            13: (f'=IF(OR(B{r}="",{K}{R_K}=0),0,{pe}/{K}{R_K}*BONDRATE)', _FMT_DOLLAR2),
+            14: (f'=IF(OR(B{r}="",{K}{R_K}=0),0,{pe}/{K}{R_K}*ADDITIONAL_INTEREST)', _FMT_DOLLAR2),
             15: (f'=IF(B{r}="",0,SUMPRODUCT($C${P_LOTS}:$J${P_LOTS},$C${P_ADMIN1}:$J${P_ADMIN1})'
                  f'*(1+ADMIN_ESCALATOR)^(A{r}-1))', _FMT_DOLLAR2),
             16: (f"=SUM(L{r}:O{r})", _FMT_DOLLAR2),
@@ -727,7 +728,7 @@ def _installments(ws):
         adm = f"{hcol['admin1']}*(1+ADMIN_ESCALATOR)^(A{r}-1)"
         _cell(ws, r, 1, i + 1, "0", f, align=_CENTER)
         _cell(ws, r, 2, f'=IF({on},DATE({hcol["fp"]}+A{r}-1,PRIN_MATURITY,1),"")', _FMT_DATE, f, align=_CENTER)
-        _cell(ws, r, 3, f'=IF({on},IF(A{r}={hcol["n"]},{pb},{hcol["scale"]}*{hcol["k"]}*MAX(0,{hcol["gross"]}-{adm})'
+        _cell(ws, r, 3, f'=IF({on},IF(A{r}={hcol["n"]},{pb},{hcol["scale"]}*MAX(0,{hcol["gross"]}-{adm})'
                         f'-{pb}*{hcol["rs"]}),"")', _FMT_DOLLAR2, f)
         _cell(ws, r, 4, f'=IF({on},{pb}*BONDRATE,"")', _FMT_DOLLAR2, f)
         _cell(ws, r, 5, f'=IF({on},{pb}*ADDITIONAL_INTEREST,"")', _FMT_DOLLAR2, f)

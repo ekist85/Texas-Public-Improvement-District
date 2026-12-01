@@ -79,20 +79,26 @@ def size_lot(cfg: ModelConfig, product: Product, first_bond_year: int,
              n_years: int, scale: float = 1.0, series_share: float = 0.0) -> LotAssessment:
     """Size one lot's assessment and build its installment schedule.
 
+    The installment is billed at the full equivalent rate (gross revenue).  The bonds are
+    sized to NET revenue = the installment's principal-and-interest revenue × the tax
+    collection % (÷ the DSC factor), so ``capacity`` — the bond par one lot supports — is
+    the PV of that net revenue, and the assessment levied is the bond-level amount grossed
+    back up (par ÷ collection %).  Net collections then cover debt service 1.00x (× DSC).
+
     scale < 1.0 levies less than the maximum (e.g. when bonds are capped by
     costs or value-to-lien); installments fall proportionally (net of admin).
     """
     gross = product.avg_selling_price / 100 * cfg.effective_pid_rate
     rs = cfg.sizing_rate
-    net = [max(0.0, gross - admin_expense(cfg, t, series_share)) * cfg.tax_collection / cfg.dsc_factor
-           for t in range(1, n_years + 1)]
-    capacity = sum(n / (1 + rs) ** t for t, n in enumerate(net, start=1))
-    assessment = capacity * scale
+    k = cfg.tax_collection / cfg.dsc_factor if cfg.dsc_factor else 0.0
+    billed = [max(0.0, gross - admin_expense(cfg, t, series_share)) for t in range(1, n_years + 1)]
+    capacity = k * sum(n / (1 + rs) ** t for t, n in enumerate(billed, start=1))   # bond par per lot
+    assessment = capacity * scale / k if k else 0.0                                    # levied (billed)
 
     # Amortize at the sizing rate, then charge actual coupon + additional interest
     rows, bal = [], assessment
     for t in range(1, n_years + 1):
-        pi_at_sizing = net[t - 1] * scale
+        pi_at_sizing = billed[t - 1] * scale
         prin = pi_at_sizing - bal * rs
         if t == n_years:
             prin = bal

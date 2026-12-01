@@ -54,14 +54,16 @@ one delivery date per area) still load — each area is treated as a single deli
    against each installment: bonds are sized on the gross installment, homeowners pay the net, and the
    net rate is what is tested against the total-tax-rate cap (under the cap method, gross = cap −
    overlapping + TIRZ).
-2. **Maximum assessment per lot** = PV of (installment − administrative expenses) at
-   coupon + 0.50% additional interest (+ optional sizing haircut). Each installment pays admin,
-   additional interest (to the Delinquency & Prepayment Reserve), interest and principal.
+2. **Bond capacity per lot** = PV of **net revenue** at coupon + 0.50% additional interest (+ optional
+   sizing haircut), where net revenue = (installment − administrative expenses) × TAX_COLLECTION_PRC
+   (÷ DSC_FACTOR). Installments are billed at the full rate; the bonds size to what is collected, so
+   net revenue covers debt service 1.00x (× DSC). Each installment pays admin, additional interest
+   (to the Delinquency & Prepayment Reserve), interest and principal.
 3. **One bond financing per year**: improvement areas whose bonds close in the same calendar year are
    financed by one series (dated the earliest of their bond dates; lots, costs and deliveries combined;
    CAPI override of the first area). **Par by series** = the smallest of assessment capacity, the par
    needed to fund the improvement costs (optional), and value ÷ minimum VTL (optional). Assessments are
-   levied equal to par.
+   levied at par ÷ collection % (equal to par at 100% collection).
 4. **Debt service**: March 1 / September 1 interest, September 1 principal matched to the
    assessment amortization; capitalized interest through the CAPI period.
 5. **Sources & uses**: Project Fund (developer reimbursement) is the residual after the reserve fund,

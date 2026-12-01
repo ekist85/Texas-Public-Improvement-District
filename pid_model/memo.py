@@ -232,6 +232,11 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
              f"the Delinquency and Prepayment Reserve (about {cfg.bond_rate + cfg.additional_interest:.2%} all-in, "
              f"before administrative costs)"
              + (f"; assessments are sized at a further {cfg.rate_add:.2%} cushion" if cfg.rate_add else "") + ".")
+    if cfg.tax_collection < 1 or abs(cfg.dsc_factor - 1) > 1e-9:
+        a.append(f"Installments are billed at the full rate; the bonds are sized to net revenue &mdash; the "
+                 f"installment&rsquo;s principal and interest &times; a {cfg.tax_collection:.0%} collection rate"
+                 + (f", at {cfg.dsc_factor:.2f}x debt service coverage" if abs(cfg.dsc_factor - 1) > 1e-9 else "")
+                 + ".")
     capi_over = [ph for ph in cfg.phases if ph.capi_months is not None and ph.capi_months != cfg.capi_period]
     a.append((f"{cfg.capi_period} months of capitalized interest from each delivery"
               if cfg.capi_period else "No capitalized interest")

@@ -718,8 +718,8 @@ def _revenue(ws, cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel):
             "Net Paid by Property Owners": f"={L['PID Revenue at Equivalent Tax Rate']}{r}-{L['TIRZ Credit']}{r}",
             "Available for Debt Service (P&I)": (f"={L['Annual Installments Levied']}{r}"
                                                  f"-{L['Less: Administrative Expenses']}{r}-{L['Less: Additional Interest']}{r}"),
-            "Collections at Tax Collection %": f"={L['Available for Debt Service (P&I)']}{r}*{cfg.tax_collection}",
-            "Coverage": f'=IF({L["Net Debt Service"]}{r}=0,"",{L["Collections at Tax Collection %"]}{r}/{L["Net Debt Service"]}{r})',
+            "Net Revenue for Debt Service (x Collection %)": f"={L['Available for Debt Service (P&I)']}{r}*{cfg.tax_collection}",
+            "Coverage": f'=IF({L["Net Debt Service"]}{r}=0,"",{L["Net Revenue for Debt Service (x Collection %)"]}{r}/{L["Net Debt Service"]}{r})',
         }
         for j, h in enumerate(cols):
             if h == "Bond Year (9/1)":
