@@ -271,6 +271,22 @@ def build_memo_html(cfg: ModelConfig, dev: DevelopmentProjection, bm: BondModel,
                  f"is measured at bond delivery (closed homes at sales price, remaining lots at lot value{undeliv})"))
     assumptions_html = "".join(b)
 
+    # ── Current tax rates (Overlapping Taxes sheet) ────────────────────────
+    tax_rows = "".join(
+        f"<tr><td class='l'>{t.entity}</td><td class='c'>{t.entity_type}</td><td>${t.rate:.4f}</td></tr>"
+        for t in cfg.overlapping_taxes)
+    tirz_row = (f"<tr><td class='l' style='font-style:italic'>TIRZ Rate</td><td></td>"
+                f"<td style='font-style:italic'>${tirz:.4f}</td></tr>" if tirz else "")
+    tax_section = f"""
+<h2>Current Tax Rates</h2>
+<p>The current tax rates (per $100 of taxable value) of the taxing units overlapping the District are:</p>
+<table class="data" style="width:4.6in">
+  <tr><th style="text-align:left">Taxing Entity</th><th>Type</th><th>Tax Rate</th></tr>
+  {tax_rows}
+  <tr class="total"><td class="l">Total Overlapping Tax Rate</td><td></td><td>${ovl:.4f}</td></tr>
+  {tirz_row}
+</table>""" if cfg.overlapping_taxes else ""
+
     # ── Results table (Texas PID memo columns) ─────────────────────────────
     las = [(la, s.phase.lots[p]) for s in series for p, la in s.lot_assessments.items()]
     n_lots = sum(n for _, n in las) or 1
@@ -429,7 +445,9 @@ special assessment revenue bonds issued by {city} under Chapter&nbsp;372 of the 
 <ul>{assumptions_html}</ul>
 <div style="clear:both;"></div>
 
-<p>Based upon these assumptions, the potential reimbursement capacity is summarized in the table below.</p>
+{tax_section}
+
+<p style="margin-top:12px">Based upon these assumptions, the potential reimbursement capacity is summarized in the table below.</p>
 
 {results_tbl}
 
